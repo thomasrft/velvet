@@ -54,6 +54,7 @@ kotlin {
                 implementation("androidx.core:core-ktx:1.15.0")
                 implementation("androidx.activity:activity-compose:1.9.3")
                 implementation("androidx.datastore:datastore-preferences:1.1.2")
+                implementation("androidx.tvprovider:tvprovider:1.0.0")
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
                 implementation("androidx.media3:media3-exoplayer:1.5.1")

@@ -19,6 +19,9 @@ import io.freeflix.tv.data.repository.DiscoverFeedData
 import io.freeflix.tv.data.repository.FreeFlixRepository
 import io.freeflix.tv.data.repository.HomeFeedData
 import io.freeflix.tv.data.repository.ResolvedPlaybackTarget
+import io.freeflix.tv.data.watchnext.NoOpWatchNextPublisher
+import io.freeflix.tv.data.watchnext.WatchNextLaunchRequest
+import io.freeflix.tv.data.watchnext.WatchNextPublisher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,7 +96,8 @@ data class AppUiState(
 )
 
 class FreeFlixStateHolder(
-    private val repository: FreeFlixRepository
+    private val repository: FreeFlixRepository,
+    private val watchNextPublisher: WatchNextPublisher = NoOpWatchNextPublisher
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -102,6 +106,7 @@ class FreeFlixStateHolder(
 
     private var linkPollingJob: Job? = null
     private var castEnrichJob: Job? = null
+    private var pendingWatchNextRequest: WatchNextLaunchRequest? = null
 
     init {
         scope.launch {
@@ -117,8 +122,69 @@ class FreeFlixStateHolder(
                 if (!wasLoggedIn && isLoggedIn) {
                     stopLinkPolling()
                 }
+                if (isLoggedIn && pendingWatchNextRequest != null) {
+                    val pending = pendingWatchNextRequest
+                    pendingWatchNextRequest = null
+                    if (pending != null) {
+                        executeWatchNextLaunch(pending)
+                    }
+                }
             }
         }
+    }
+
+    fun handleWatchNextLaunch(request: WatchNextLaunchRequest) {
+        val state = _uiState.value
+        if (state.isInitialized && !state.settings.authKey.isNullOrBlank()) {
+            executeWatchNextLaunch(request)
+        } else {
+            pendingWatchNextRequest = request
+        }
+    }
+
+    private fun executeWatchNextLaunch(request: WatchNextLaunchRequest) {
+        val configuredProfiles = _uiState.value.settings.profiles
+        val profile = configuredProfiles.firstOrNull { it.id == request.profileId }
+            ?: DefaultProfiles.byId(request.profileId)
+            ?: configuredProfiles.firstOrNull { it.syncWithStremioCloud }
+            ?: configuredProfiles.firstOrNull()
+            ?: DefaultProfiles.PRIMARY
+        castEnrichJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeProfile = profile,
+                home = HomeUiState(isLoading = true),
+                discover = DiscoverUiState(),
+                detail = DetailUiState(),
+                search = SearchUiState(),
+                playbackBannerError = null
+            )
+        }
+        refreshHome(forceRefresh = false)
+
+        val explicitEpisode = if (
+            request.type == "series" &&
+            !request.videoId.isNullOrBlank() &&
+            request.season > 0 &&
+            request.episode > 0
+        ) {
+            EpisodeVideo(
+                id = request.videoId,
+                title = null,
+                season = request.season,
+                episode = request.episode
+            )
+        } else null
+
+        launchOneClickPlayback(
+            itemId = request.itemId,
+            type = request.type,
+            title = request.title,
+            posterUrl = request.posterUrl,
+            backdropUrl = request.backdropUrl,
+            episode = explicitEpisode,
+            resumeOffsetFallbackMs = request.resumeOffsetMs
+        )
     }
 
     private fun currentProfile(): UserProfile = _uiState.value.activeProfile
@@ -302,6 +368,8 @@ class FreeFlixStateHolder(
         scope.launch {
             stopLinkPolling()
             castEnrichJob?.cancel()
+            pendingWatchNextRequest = null
+            watchNextPublisher.clearAll()
             repository.logout()
             _uiState.update {
                 AppUiState(
@@ -325,6 +393,9 @@ class FreeFlixStateHolder(
                         _uiState.update {
                             it.copy(home = HomeUiState(isLoading = false, feed = feed))
                         }
+                    }
+                    launch {
+                        watchNextPublisher.syncProfileContinueWatching(profile, feed.continueWatching)
                     }
                 }
                 .onFailure { err ->
@@ -566,7 +637,8 @@ class FreeFlixStateHolder(
         posterUrl: String?,
         backdropUrl: String?,
         episode: EpisodeVideo? = null,
-        showSourcePickerOnly: Boolean = false
+        showSourcePickerOnly: Boolean = false,
+        resumeOffsetFallbackMs: Long = 0L
     ) {
         val profile = currentProfile()
         scope.launch {
@@ -586,7 +658,8 @@ class FreeFlixStateHolder(
                     fallbackTitle = title,
                     fallbackPoster = posterUrl,
                     fallbackBackdrop = backdropUrl,
-                    explicitEpisode = episode
+                    explicitEpisode = episode,
+                    resumeOffsetFallbackMs = resumeOffsetFallbackMs
                 )
             }.onSuccess { target ->
                 val options = target.streams.options
@@ -694,6 +767,7 @@ class FreeFlixStateHolder(
         val profile = currentProfile()
         scope.launch {
             repository.syncPlaybackProgress(profile, target, positionMs, durationMs)
+            watchNextPublisher.onPlaybackProgress(profile, target, positionMs, durationMs)
         }
     }
 

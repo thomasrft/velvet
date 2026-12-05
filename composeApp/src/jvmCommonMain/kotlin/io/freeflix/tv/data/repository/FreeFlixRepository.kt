@@ -452,16 +452,33 @@ class FreeFlixRepository(
         fallbackTitle: String,
         fallbackPoster: String?,
         fallbackBackdrop: String?,
-        explicitEpisode: EpisodeVideo? = null
+        explicitEpisode: EpisodeVideo? = null,
+        resumeOffsetFallbackMs: Long = 0L
     ): ResolvedPlaybackTarget = coroutineScope {
         val settings = currentSettings()
         val effective = settings.forProfile(profile)
         val addons = ensureAddonsLoaded()
-        val existingLibrary = getLibraryProgressItem(profile, itemId)
+
+        val cloudLibraryDeferred = if (
+            profile.syncWithStremioCloud &&
+            cachedCloudLibrary.isEmpty() &&
+            !settings.authKey.isNullOrBlank()
+        ) {
+            async {
+                withTimeoutOrNull(3_000L) {
+                    runCatching { stremioApi.getLibraryItems(settings.authKey!!) }.getOrNull()
+                }
+            }
+        } else null
 
         val metaDeferred = async {
             addonClient.fetchMeta(addons, type, itemId)
         }
+
+        cloudLibraryDeferred?.await()?.let { loaded ->
+            cachedCloudLibrary = loaded
+        }
+        val existingLibrary = getLibraryProgressItem(profile, itemId)
 
         val meta = metaDeferred.await()
         if (profile.isKids && meta != null && !KidsContentFilter.isKidSafe(meta)) {
@@ -487,7 +504,7 @@ class FreeFlixRepository(
         val season = selectedEpisode?.season ?: 0
         val episodeNum = selectedEpisode?.episode ?: 0
 
-        val resumeOffsetMs = when {
+        val libraryOffsetMs = when {
             explicitEpisode != null -> {
                 if (existingLibrary?.state?.videoId == explicitEpisode.id) {
                     existingLibrary.state.timeOffset
@@ -496,6 +513,11 @@ class FreeFlixRepository(
             existingLibrary?.state?.videoId == videoId -> existingLibrary.state.timeOffset
             type == "movie" -> existingLibrary?.state?.timeOffset ?: 0L
             else -> 0L
+        }
+        val resumeOffsetMs = if (libraryOffsetMs > 0L) {
+            libraryOffsetMs
+        } else {
+            resumeOffsetFallbackMs.coerceAtLeast(0L)
         }
 
         val canonicalImdb = meta?.canonicalImdbId()

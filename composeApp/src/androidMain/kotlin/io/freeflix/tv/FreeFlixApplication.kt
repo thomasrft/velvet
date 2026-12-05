@@ -14,6 +14,7 @@ import io.freeflix.tv.data.api.CastEnricher
 import io.freeflix.tv.data.api.StremioApiClient
 import io.freeflix.tv.data.prefs.AndroidSettingsStore
 import io.freeflix.tv.data.repository.FreeFlixRepository
+import io.freeflix.tv.data.watchnext.AndroidWatchNextPublisher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.util.concurrent.TimeUnit
@@ -31,6 +32,7 @@ class AppContainer(application: Application) {
     val stremioApiClient = StremioApiClient(okHttpClient)
     val addonClient = AddonClient(okHttpClient)
     val castEnricher = CastEnricher(okHttpClient)
+    val watchNextPublisher = AndroidWatchNextPublisher(application.applicationContext)
     val repository = FreeFlixRepository(
         preferences = settingsStore,
         stremioApi = stremioApiClient,
