@@ -1,6 +1,6 @@
 # Velvet
 
-**Velvet** is an open-source, streamlined cinema & series client built with **Kotlin Multiplatform / Compose Multiplatform**, connected to your **Stremio** account and tuned for direct **Debrid** (HTTP/HTTPS) streams.
+**Velvet** is an open-source, streamlined cinema & series client built with **Kotlin Multiplatform / Compose Multiplatform**, connected to your **Stremio** account and tuned for direct HTTP/HTTPS streams.
 
 One shared codebase (`composeApp`) targeting:
 - **Google TV / Android TV** (D-pad remote navigation + Leanback launcher banner)
@@ -9,17 +9,36 @@ One shared codebase (`composeApp`) targeting:
 
 ---
 
+## Why Velvet?
+
+Stremio is extremely flexible, but its default interface often fails the **“living-room couch test”** for non-technical family members:
+
+- **1-Click Playback Instead of File Guessing**: Picking between 20 cryptic release strings (`2160p.HDR.DV.MULTI.x265`) before every episode adds friction. Velvet reads your existing Stremio addons and automatically selects the best direct HTTP/HTTPS stream matching your profile preferences (4K/1080p, VOSTFR/VF, or original French audio without forced subtitles).
+- **Real Family Profiles & PIN-Protected Kids Space**: Standard Stremio shares one global library and watch history. Velvet adds customizable household profiles with separate *My List*, *Continue Watching*, audio/quality preferences, and a 4-digit PIN lock for **Kids** profiles.
+- **Turnkey Living-Room Experience**: Built to feel like a native streaming TV app out of the box—autoplay backdrop trailers on Android TV/Mobile, pause X-Ray cast overlay, Previous/Next episode controls, and full cross-platform parity.
+
+| Feature | Standard Stremio | Velvet |
+| :--- | :--- | :--- |
+| Stream selection | Manual list of releases every time | **1-click auto-pick** (4K/1080p, audio/sub rules) + optional *Sources* picker |
+| Household profiles | Single shared account/list | **Up to 6 customizable profiles** (Cloud-synced primary + local secondary) |
+| Kids safety | None natively | **Kids profile** with family filtering + **4-digit PIN exit lock** |
+| Original-language audio rule | Manual track switching | **Auto French audio (no forced subs)** when original language is French |
+| Trailer previews | Manual / external | **Netflix-style autoplay trailers** on Android TV/Mobile (lifecycle-safe) |
+| Pause cast info | Not included | **Pause X-Ray cast & director overlay** |
+
+---
+
 ## Features
 
-- **1-Click Debrid Playback**: Automatically picks the best cached HTTP/HTTPS stream based on your profile preferences (default **4K + VOSTFR** with automatic French subtitles, or **VF** / **1080p**). Direct P2P torrent streams (`infoHash` without Debrid HTTP URL) are skipped.
+- **1-Click Direct HTTP/HTTPS Playback**: Automatically ranks and starts the best cached HTTP/HTTPS stream based on your profile preferences (default **4K + VOSTFR** with automatic French subtitles, or **VF** / **1080p**). Uncached P2P torrent streams (`infoHash` without an HTTP URL) are skipped so playback starts reliably without P2P swarming.
 - **Automatic French Original Detection**: Titles whose original language is French automatically play in French audio without forced subtitles, even in VOSTFR profiles.
-- **Customizable Multi-Profiles & Kids Mode**: Create, rename, color-code, or remove profiles (`Principal` synced with your Stremio cloud library, secondary local profiles, and PIN-locked `Kids` profiles with family filtering).
+- **Customizable Multi-Profiles & Kids Mode**: Create, rename, color-code, or remove profiles (`Principal` synced with your Stremio cloud library, secondary local profiles, and PIN-locked `Kids` profiles).
 - **Discover & Personalized Recommendations**: Home hero banner, *Continue Watching*, *My List*, Top 10 Movies & Series, recent releases, genre filters, and recommendations based on your watch history.
-- **Autoplay Trailers (Android TV & Mobile)**: Netflix-style muted/unmuted backdrop trailer previews on series/movie details and the Home hero, automatically stopping and releasing WebView/ExoPlayer whenever you leave the screen or app.
+- **Autoplay Trailers (Android TV & Mobile)**: Muted/unmuted backdrop trailer previews on series/movie details and the Home hero, automatically stopping and releasing WebView/ExoPlayer whenever you leave the screen or app.
 - **Series Controls & Pause X-Ray Cast**: Quick Previous / Next episode switching, full season/episode picker, and actor portraits & roles (via TVMaze / Wikipedia) on pause.
-- **Multi-Addon Compatibility**: Works seamlessly with **AIOStreams**, **AIOMetadata**, **Torrentio**, **Comet**, **MediaFusion**, and automatic `tmdb:` to IMDb `tt...` resolution.
+- **Flexible Addon Compatibility**: Compatible with any HTTP/HTTPS stream and metadata addons configured on your Stremio account, including multi-resource manifests and TMDB-backed catalogs with automatic `tmdb:` to IMDb `tt...` resolution.
 
-> **Disclaimer:** Velvet is strictly an open-source media interface client for user-configured Stremio accounts and addons. It does not host, index, provide, or distribute any media content or third-party addons. Users are solely responsible for the addons they install and comply with local laws.
+> **Disclaimer:** Velvet is an independent, unofficial open-source interface client and is not affiliated with Stremio. Velvet does not host, index, provide, scrape, or distribute any media content, and comes with **no preinstalled scrapers or third-party addons**. The app only communicates with the official Stremio account API and the user's own configured addons. Users are solely responsible for the addons they attach to their account and for complying with applicable laws in their jurisdiction.
 
 ---
 
