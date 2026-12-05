@@ -1,0 +1,22 @@
+# Gradle & Build
+.gradle/
+.kotlin/
+build/
+*/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local configuration & secrets
+local.properties
+release.keystore.properties
+*.jks
+*.keystore
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.DS_Store
+captures/
+.cxx/
