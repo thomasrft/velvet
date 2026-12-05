@@ -1,5 +1,6 @@
 package io.freeflix.tv.data.model
 
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -379,29 +380,19 @@ data class MetaDetail(
             .distinct()
     }
 
-    fun isFrenchOriginal(): Boolean {
+    fun isFrenchOriginal(): Boolean = isOriginalLanguage(PreferredLanguage.FRENCH)
+
+    fun isOriginalLanguage(target: PreferredLanguage): Boolean {
         val orig = originalLanguage?.trim()?.takeIf { it.isNotEmpty() }
         if (orig != null) {
-            return isFrenchLanguageToken(orig)
+            return target.matchesCode(orig)
         }
         val firstLang = language?.split(',', ';', '/')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
         if (firstLang != null) {
-            return isFrenchLanguageToken(firstLang)
+            return target.matchesCode(firstLang)
         }
         val firstCountry = country?.split(',', ';', '/')?.firstOrNull()?.trim()?.lowercase()
-        return firstCountry == "france"
-    }
-
-    private fun isFrenchLanguageToken(raw: String): Boolean {
-        val token = raw.trim().lowercase()
-        return token == "fr" ||
-            token == "fre" ||
-            token == "fra" ||
-            token == "french" ||
-            token == "français" ||
-            token == "francais" ||
-            token.startsWith("fr-") ||
-            token.startsWith("fr_")
+        return firstCountry != null && firstCountry in target.countryMatches
     }
 
     fun initialCastMembers(): List<CastMember> {
@@ -591,5 +582,6 @@ data class SubtitleOption(
     val langCode: String,
     val displayLabel: String,
     val addonName: String,
-    val isFrench: Boolean
+    val isFrench: Boolean,
+    val isPreferred: Boolean = isFrench
 )

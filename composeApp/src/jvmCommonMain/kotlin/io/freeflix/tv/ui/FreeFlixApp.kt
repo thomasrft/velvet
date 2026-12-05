@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.ui.components.BottomNavBar
 import io.freeflix.tv.ui.components.FreeFlixButton
 import io.freeflix.tv.ui.components.LoadingOverlay
@@ -155,6 +156,7 @@ fun FreeFlixApp(
                         state = state.detail,
                         isCompact = isCompact,
                         isPlaybackBusy = isPlaybackBusy,
+                        trailerAutoplayMode = state.settings.trailerAutoplayMode,
                         onBack = {
                             stateHolder.dismissSourcePicker()
                             currentRoute = AppRoute.MAIN_TABS
@@ -232,6 +234,7 @@ fun FreeFlixApp(
                                         state = state.home,
                                         isCompact = isCompact,
                                         isPlaybackBusy = isPlaybackBusy,
+                                        trailerAutoplayMode = state.settings.trailerAutoplayMode,
                                         isInMyList = { id -> stateHolder.isInMyList(id) },
                                         onRetry = { stateHolder.refreshHome(forceRefresh = true) },
                                         onPlayOneClick = { preview ->
@@ -322,8 +325,10 @@ fun FreeFlixApp(
                                         addonsCount = state.home.feed?.addonsCount ?: 0,
                                         isCompact = isCompact,
                                         onSetQuality = { stateHolder.setPreferredQuality(it) },
+                                        onSetLanguage = { stateHolder.setPreferredLanguage(it) },
                                         onSetAudioMode = { stateHolder.setPreferredAudioMode(it) },
                                         onSetAutoSubsFrench = { stateHolder.setAutoSubtitlesFrench(it) },
+                                        onSetTrailerAutoplayMode = { stateHolder.setTrailerAutoplayMode(it) },
                                         onSetParentalPinEnabled = { stateHolder.setParentalPinEnabled(it) },
                                         onChangeParentalPin = { stateHolder.setParentalPin(it) },
                                         onSwitchProfile = {

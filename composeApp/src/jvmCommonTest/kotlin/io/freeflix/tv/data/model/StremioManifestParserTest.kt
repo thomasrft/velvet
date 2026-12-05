@@ -4,6 +4,7 @@ import io.freeflix.tv.data.api.AddonClient
 import io.freeflix.tv.data.api.LinkPollState
 import io.freeflix.tv.data.api.StremioApiClient
 import io.freeflix.tv.data.api.StremioJson
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -258,5 +259,20 @@ class StremioManifestParserTest {
             listOf("VFkjBy2b50Q", "clip_123456", "HhesaQXLuRY"),
             meta.trailerYoutubeIds()
         )
+    }
+
+    @Test
+    fun `meta detail detects original language for english spanish and french`() {
+        val usShow = StremioJson.instance.decodeFromString<MetaResponse>(
+            """{"meta":{"id":"tt0903747","type":"series","name":"Breaking Bad","country":"United States"}}"""
+        ).meta!!
+        assertTrue(usShow.isOriginalLanguage(PreferredLanguage.ENGLISH))
+        assertFalse(usShow.isOriginalLanguage(PreferredLanguage.FRENCH))
+
+        val spanishShow = StremioJson.instance.decodeFromString<MetaResponse>(
+            """{"meta":{"id":"tt6468322","type":"series","name":"La Casa de Papel","country":"Spain"}}"""
+        ).meta!!
+        assertTrue(spanishShow.isOriginalLanguage(PreferredLanguage.SPANISH))
+        assertFalse(spanishShow.isOriginalLanguage(PreferredLanguage.ENGLISH))
     }
 }

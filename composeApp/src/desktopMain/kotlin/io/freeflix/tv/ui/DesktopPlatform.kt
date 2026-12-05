@@ -104,15 +104,21 @@ actual fun FreeFlixPlayerScreen(
     val options = target.streams.options
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    val preferFrenchAudio = settings.preferredAudioMode == PreferredAudioMode.VF || target.isFrenchOriginal
-    val shouldAutoSubFrench = settings.autoSubtitlesFrench && !preferFrenchAudio
+    val targetLang = settings.preferredLanguage
+    val preferTargetAudio = settings.preferredAudioMode == PreferredAudioMode.VF ||
+        (target.isOriginalPreferredLanguage && settings.preferredAudioMode != PreferredAudioMode.ORIGINAL_ONLY)
+    val shouldAutoSubTarget = settings.autoSubtitlesFrench &&
+        settings.preferredAudioMode == PreferredAudioMode.VOSTFR &&
+        !preferTargetAudio
 
     var activeStreamIndex by remember(target.videoId, session.initialStreamIndex) {
         mutableIntStateOf(session.initialStreamIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0)))
     }
     var selectedSubtitleIdx by remember(target.videoId) {
-        val defaultIdx = if (shouldAutoSubFrench) {
-            target.subtitles.indexOfFirst { it.isFrench }.let { if (it >= 0) it + 1 else 0 }
+        val defaultIdx = if (shouldAutoSubTarget) {
+            target.subtitles
+                .indexOfFirst { it.isPreferred || targetLang.matchesCode(it.langCode) }
+                .let { if (it >= 0) it + 1 else 0 }
         } else 0
         mutableIntStateOf(defaultIdx)
     }
@@ -176,8 +182,8 @@ actual fun FreeFlixPlayerScreen(
                 headers = option.stream.behaviorHints?.proxyHeaders?.request.orEmpty(),
                 subtitlePath = localSubPath,
                 startSeconds = (positionMs / 1000L).coerceAtLeast(0L),
-                preferredAudioLang = if (preferFrenchAudio) "fre,fra,fr,eng" else "eng,en,fre",
-                preferredSubLang = if (shouldAutoSubFrench) "fre,fra,fr" else null,
+                preferredAudioLang = if (preferTargetAudio) "${targetLang.mpvLangList},eng" else "eng,en,${targetLang.mpvLangList}",
+                preferredSubLang = if (shouldAutoSubTarget) targetLang.mpvLangList else null,
                 ipcSocketPath = socketPath
             )
         )

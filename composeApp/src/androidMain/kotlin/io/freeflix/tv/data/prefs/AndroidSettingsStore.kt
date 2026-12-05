@@ -22,8 +22,10 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
         val AUTH_KEY = stringPreferencesKey("auth_key")
         val USER_EMAIL = stringPreferencesKey("user_email")
         val PREFERRED_QUALITY = stringPreferencesKey("preferred_quality")
+        val PREFERRED_LANGUAGE = stringPreferencesKey("preferred_language")
         val PREFERRED_AUDIO = stringPreferencesKey("preferred_audio")
         val AUTO_SUBS_FR = booleanPreferencesKey("auto_subs_fr")
+        val TRAILER_AUTOPLAY_MODE = stringPreferencesKey("trailer_autoplay_mode")
         val PROFILES_LIST_JSON = stringPreferencesKey("profiles_list_json")
         val PROFILES_DATA_JSON = stringPreferencesKey("profiles_data_json")
         val PARENTAL_PIN = stringPreferencesKey("parental_pin")
@@ -35,9 +37,17 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
             runCatching { PreferredQuality.valueOf(raw) }.getOrNull()
         } ?: PreferredQuality.UHD_4K
 
+        val language = prefs[Keys.PREFERRED_LANGUAGE]?.let { raw ->
+            runCatching { PreferredLanguage.valueOf(raw) }.getOrNull()
+        } ?: PreferredLanguage.FRENCH
+
         val audio = prefs[Keys.PREFERRED_AUDIO]?.let { raw ->
             runCatching { PreferredAudioMode.valueOf(raw) }.getOrNull()
         } ?: PreferredAudioMode.VOSTFR
+
+        val trailerMode = prefs[Keys.TRAILER_AUTOPLAY_MODE]?.let { raw ->
+            runCatching { TrailerAutoplayMode.valueOf(raw) }.getOrNull()
+        } ?: TrailerAutoplayMode.WITH_SOUND
 
         val profilesList = prefs[Keys.PROFILES_LIST_JSON]?.let { raw ->
             runCatching {
@@ -55,8 +65,10 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
             authKey = prefs[Keys.AUTH_KEY]?.takeIf { it.isNotBlank() },
             userEmail = prefs[Keys.USER_EMAIL]?.takeIf { it.isNotBlank() },
             preferredQuality = quality,
+            preferredLanguage = language,
             preferredAudioMode = audio,
             autoSubtitlesFrench = prefs[Keys.AUTO_SUBS_FR] ?: true,
+            trailerAutoplayMode = trailerMode,
             profiles = profilesList,
             profilesData = profilesMap,
             parentalPin = prefs[Keys.PARENTAL_PIN]?.takeIf { it.length == 4 } ?: "1234",
@@ -88,6 +100,12 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
         }
     }
 
+    override suspend fun setPreferredLanguage(language: PreferredLanguage) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PREFERRED_LANGUAGE] = language.name
+        }
+    }
+
     override suspend fun setPreferredAudioMode(mode: PreferredAudioMode) {
         context.dataStore.edit { prefs ->
             prefs[Keys.PREFERRED_AUDIO] = mode.name
@@ -97,6 +115,12 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
     override suspend fun setAutoSubtitlesFrench(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.AUTO_SUBS_FR] = enabled
+        }
+    }
+
+    override suspend fun setTrailerAutoplayMode(mode: TrailerAutoplayMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TRAILER_AUTOPLAY_MODE] = mode.name
         }
     }
 

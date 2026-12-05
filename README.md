@@ -30,11 +30,11 @@ Stremio is extremely flexible, but its default interface often fails the **“li
 
 ## Features
 
-- **1-Click Direct HTTP/HTTPS Playback**: Automatically ranks and starts the best cached HTTP/HTTPS stream based on your profile preferences (default **4K + VOSTFR** with automatic French subtitles, or **VF** / **1080p**). Uncached P2P torrent streams (`infoHash` without an HTTP URL) are skipped so playback starts reliably without P2P swarming.
-- **Automatic French Original Detection**: Titles whose original language is French automatically play in French audio without forced subtitles, even in VOSTFR profiles.
+- **1-Click Direct HTTP/HTTPS Playback**: Automatically ranks and starts the best cached HTTP/HTTPS stream based on your profile preferences (**4K / 1080p**, **Preferred Language** (`FR / EN / ES / DE / IT / PT`), and **Audio Mode** (`VO + Subtitles`, `Dubbed / Preferred Language`, or `Original Audio Only`)). Uncached P2P torrent streams (`infoHash` without an HTTP URL) are skipped so playback starts reliably without P2P swarming.
+- **Automatic Native-Language Detection**: Titles whose original language matches your profile's preferred language automatically play in native audio without forced subtitles.
 - **Customizable Multi-Profiles & Kids Mode**: Create, rename, color-code, or remove profiles (`Principal` synced with your Stremio cloud library, secondary local profiles, and PIN-locked `Kids` profiles).
 - **Discover & Personalized Recommendations**: Home hero banner, *Continue Watching*, *My List*, Top 10 Movies & Series, recent releases, genre filters, and recommendations based on your watch history.
-- **Autoplay Trailers (Android TV & Mobile)**: Muted/unmuted backdrop trailer previews on series/movie details and the Home hero, automatically stopping and releasing WebView/ExoPlayer whenever you leave the screen or app.
+- **Autoplay Trailers (Android TV & Mobile)**: Configurable backdrop trailer previews (**With sound** / **Muted** / **Off**) on series/movie details and the Home hero, automatically stopping and releasing WebView/ExoPlayer whenever you leave the screen or app.
 - **Series Controls & Pause X-Ray Cast**: Quick Previous / Next episode switching, full season/episode picker, and actor portraits & roles (via TVMaze / Wikipedia) on pause.
 - **Flexible Addon Compatibility**: Compatible with any HTTP/HTTPS stream and metadata addons configured on your Stremio account, including multi-resource manifests and TMDB-backed catalogs with automatic `tmdb:` to IMDb `tt...` resolution.
 

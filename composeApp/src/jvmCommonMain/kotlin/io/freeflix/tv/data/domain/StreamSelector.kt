@@ -5,6 +5,7 @@ import io.freeflix.tv.data.model.StreamFetchResult
 import io.freeflix.tv.data.model.StreamItem
 import io.freeflix.tv.data.model.StreamOption
 import io.freeflix.tv.data.prefs.PreferredAudioMode
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.PreferredQuality
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -39,8 +40,24 @@ object StreamSelector {
         """(?<![a-z0-9])(eng|english)(?![a-z0-9])|🇬🇧|🇺🇸""",
         RegexOption.IGNORE_CASE
     )
-    private val foreignNonFrNonEnRegex = Regex(
-        """(?<![a-z0-9])(italian|ita|spanish|esp|latino|castellano|german|ger|hindi|russian|rus|tamil|telugu|polish|turkish|arabic)(?![a-z0-9])""",
+    private val spanishRegex = Regex(
+        """(?<![a-z0-9])(spanish|español|espanol|esp|spa|castellano|latino|lat)(?![a-z0-9])|🇪🇸|🇲🇽""",
+        RegexOption.IGNORE_CASE
+    )
+    private val germanRegex = Regex(
+        """(?<![a-z0-9])(german|deutsch|ger|deu)(?![a-z0-9])|🇩🇪|🇦🇹""",
+        RegexOption.IGNORE_CASE
+    )
+    private val italianRegex = Regex(
+        """(?<![a-z0-9])(italian|italiano|ita)(?![a-z0-9])|🇮🇹""",
+        RegexOption.IGNORE_CASE
+    )
+    private val portugueseRegex = Regex(
+        """(?<![a-z0-9])(portuguese|português|portugues|por|pt-br|ptbr|dublado)(?![a-z0-9])|🇵🇹|🇧🇷""",
+        RegexOption.IGNORE_CASE
+    )
+    private val extraForeignRegex = Regex(
+        """(?<![a-z0-9])(hindi|russian|rus|tamil|telugu|polish|turkish|arabic)(?![a-z0-9])""",
         RegexOption.IGNORE_CASE
     )
 
@@ -49,7 +66,8 @@ object StreamSelector {
     fun rankStreams(
         rawGroups: List<RawAddonStreams>,
         preferredQuality: PreferredQuality,
-        preferredAudioMode: PreferredAudioMode
+        preferredAudioMode: PreferredAudioMode,
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH
     ): StreamFetchResult {
         var skippedP2p = 0
         val options = mutableListOf<StreamOption>()
@@ -63,7 +81,7 @@ object StreamSelector {
                 if (stream.behaviorHints?.notWebReady == true && stream.url.isNullOrBlank()) {
                     continue
                 }
-                options += scoreStream(stream, group.addonName, preferredQuality, preferredAudioMode)
+                options += scoreStream(stream, group.addonName, preferredQuality, preferredAudioMode, preferredLanguage)
             }
         }
 
@@ -86,7 +104,8 @@ object StreamSelector {
         stream: StreamItem,
         addonName: String,
         preferredQuality: PreferredQuality,
-        preferredAudioMode: PreferredAudioMode
+        preferredAudioMode: PreferredAudioMode,
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH
     ): StreamOption {
         val rawCombined = listOfNotNull(
             stream.name,
@@ -139,36 +158,115 @@ object StreamSelector {
             }
         }
 
-        val hasMultiOrVostfr = multiVostfrRegex.containsMatchIn(rawCombined)
-        val hasFrenchOnly = frenchAudioRegex.containsMatchIn(rawCombined) && !hasMultiOrVostfr
+        val hasMulti = text.contains("multi")
+        val hasVostfrTag = text.contains("vostfr") || text.contains("subfrench") || text.contains("subfr")
+        val hasMultiOrVostfr = hasMulti || hasVostfrTag
+        val hasSubTag = text.contains("vost") || text.contains("subbed") || text.contains("hc sub")
+
+        val hasFrench = frenchAudioRegex.containsMatchIn(rawCombined)
         val hasEnglish = englishRegex.containsMatchIn(rawCombined)
-        val hasOtherForeign = foreignNonFrNonEnRegex.containsMatchIn(rawCombined) &&
-            !hasMultiOrVostfr && !hasEnglish
+        val hasSpanish = spanishRegex.containsMatchIn(rawCombined)
+        val hasGerman = germanRegex.containsMatchIn(rawCombined)
+        val hasItalian = italianRegex.containsMatchIn(rawCombined)
+        val hasPortuguese = portugueseRegex.containsMatchIn(rawCombined)
 
-        val languageLabel = when {
-            text.contains("vostfr") || text.contains("subfrench") -> "VOSTFR"
-            text.contains("multi") -> "MULTI"
-            hasFrenchOnly -> "VF"
-            hasEnglish -> "VO"
-            hasOtherForeign -> "Autre langue"
-            else -> if (preferredAudioMode == PreferredAudioMode.VOSTFR) "VO" else "Auto"
+        val matchesTargetAudio = when (preferredLanguage) {
+            PreferredLanguage.FRENCH -> hasFrench
+            PreferredLanguage.ENGLISH -> hasEnglish
+            PreferredLanguage.SPANISH -> hasSpanish
+            PreferredLanguage.GERMAN -> hasGerman
+            PreferredLanguage.ITALIAN -> hasItalian
+            PreferredLanguage.PORTUGUESE -> hasPortuguese
         }
+        val hasTargetDubOnly = matchesTargetAudio && !hasMulti &&
+            !(preferredLanguage == PreferredLanguage.FRENCH && hasVostfrTag)
 
-        score += when (preferredAudioMode) {
-            PreferredAudioMode.VOSTFR -> when {
-                text.contains("vostfr") || text.contains("subfrench") -> 55
-                hasMultiOrVostfr -> 45
-                hasEnglish -> 40
-                hasFrenchOnly -> -15
-                hasOtherForeign -> -90
-                else -> 20 // Most unlabeled Debrid releases are original English audio
+        val hasForeignMarkerOtherThanTargetAndEn = extraForeignRegex.containsMatchIn(rawCombined) ||
+            (preferredLanguage != PreferredLanguage.FRENCH && hasFrench) ||
+            (preferredLanguage != PreferredLanguage.SPANISH && hasSpanish) ||
+            (preferredLanguage != PreferredLanguage.GERMAN && hasGerman) ||
+            (preferredLanguage != PreferredLanguage.ITALIAN && hasItalian) ||
+            (preferredLanguage != PreferredLanguage.PORTUGUESE && hasPortuguese)
+
+        val hasOtherForeign = hasForeignMarkerOtherThanTargetAndEn && !hasMultiOrVostfr && !hasEnglish && !matchesTargetAudio
+
+        val languageLabel: String
+        if (preferredLanguage == PreferredLanguage.FRENCH) {
+            languageLabel = when {
+                hasVostfrTag -> "VOSTFR"
+                hasMulti -> "MULTI"
+                hasTargetDubOnly -> "VF"
+                hasEnglish -> "VO"
+                hasOtherForeign -> "Autre langue"
+                else -> if (preferredAudioMode == PreferredAudioMode.VOSTFR ||
+                    preferredAudioMode == PreferredAudioMode.ORIGINAL_ONLY
+                ) "VO" else "Auto"
             }
-            PreferredAudioMode.VF -> when {
-                hasFrenchOnly -> 70
-                text.contains("multi") -> 55
-                hasEnglish -> 10
-                hasOtherForeign -> -90
-                else -> 5
+
+            score += when (preferredAudioMode) {
+                PreferredAudioMode.VOSTFR -> when {
+                    hasVostfrTag -> 55
+                    hasMultiOrVostfr -> 45
+                    hasEnglish -> 40
+                    hasTargetDubOnly -> -15
+                    hasOtherForeign -> -90
+                    else -> 20
+                }
+                PreferredAudioMode.VF -> when {
+                    hasTargetDubOnly -> 70
+                    hasMulti -> 55
+                    hasEnglish -> 10
+                    hasOtherForeign -> -90
+                    else -> 5
+                }
+                PreferredAudioMode.ORIGINAL_ONLY -> when {
+                    hasMulti -> 45
+                    hasEnglish -> 45
+                    hasVostfrTag -> 25
+                    hasTargetDubOnly -> -15
+                    hasOtherForeign -> -90
+                    else -> 20
+                }
+            }
+        } else {
+            val targetBadge = if (preferredLanguage == PreferredLanguage.ENGLISH) {
+                "VO"
+            } else {
+                preferredLanguage.iso639_1.uppercase(Locale.ROOT)
+            }
+            languageLabel = when {
+                hasTargetDubOnly -> targetBadge
+                hasMulti -> "MULTI"
+                hasEnglish -> "VO"
+                hasOtherForeign -> "Autre langue"
+                else -> if (preferredAudioMode == PreferredAudioMode.VOSTFR ||
+                    preferredAudioMode == PreferredAudioMode.ORIGINAL_ONLY
+                ) "VO" else "Auto"
+            }
+
+            score += when (preferredAudioMode) {
+                PreferredAudioMode.VF -> when {
+                    hasTargetDubOnly -> 70
+                    hasMulti -> 55
+                    hasEnglish -> 10
+                    hasOtherForeign -> -90
+                    else -> 5
+                }
+                PreferredAudioMode.VOSTFR -> when {
+                    hasMulti -> 50
+                    hasTargetDubOnly -> if (preferredLanguage == PreferredLanguage.ENGLISH) 55 else -15
+                    hasSubTag -> 45
+                    hasEnglish -> 40
+                    hasOtherForeign -> -90
+                    else -> 20
+                }
+                PreferredAudioMode.ORIGINAL_ONLY -> when {
+                    hasTargetDubOnly -> if (preferredLanguage == PreferredLanguage.ENGLISH) 55 else -15
+                    hasMulti -> 45
+                    hasEnglish -> 45
+                    hasOtherForeign -> -90
+                    else -> 20
+                }
             }
         }
 

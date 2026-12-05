@@ -4,6 +4,7 @@ import io.freeflix.tv.data.api.RawAddonStreams
 import io.freeflix.tv.data.model.StreamBehaviorHints
 import io.freeflix.tv.data.model.StreamItem
 import io.freeflix.tv.data.prefs.PreferredAudioMode
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.PreferredQuality
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -91,5 +92,43 @@ class StreamSelectorTest {
         assertEquals("https://debrid.example.com/1080-vf.mkv", result.options.first().stream.url)
         assertEquals("VF", result.options.first().languageLabel)
         assertEquals("1080p", result.options.first().qualityLabel)
+    }
+
+    @Test
+    fun `spanish preferred language and original only mode rank streams appropriately`() {
+        val raw = listOf(
+            RawAddonStreams(
+                addonName = "Comet",
+                streams = listOf(
+                    StreamItem(
+                        name = "⚡ 1080p",
+                        title = "Serie.S01E01.1080p.ENG.WEB-DL.mkv",
+                        url = "https://debrid.example.com/eng.mkv"
+                    ),
+                    StreamItem(
+                        name = "⚡ 1080p",
+                        title = "Serie.S01E01.1080p.SPANISH.WEB-DL.mkv",
+                        url = "https://debrid.example.com/spa.mkv"
+                    )
+                )
+            )
+        )
+
+        val dubbedResult = StreamSelector.rankStreams(
+            rawGroups = raw,
+            preferredQuality = PreferredQuality.HD_1080P,
+            preferredAudioMode = PreferredAudioMode.VF,
+            preferredLanguage = PreferredLanguage.SPANISH
+        )
+        assertEquals("https://debrid.example.com/spa.mkv", dubbedResult.options.first().stream.url)
+        assertEquals("ES", dubbedResult.options.first().languageLabel)
+
+        val originalResult = StreamSelector.rankStreams(
+            rawGroups = raw,
+            preferredQuality = PreferredQuality.HD_1080P,
+            preferredAudioMode = PreferredAudioMode.ORIGINAL_ONLY,
+            preferredLanguage = PreferredLanguage.SPANISH
+        )
+        assertEquals("https://debrid.example.com/eng.mkv", originalResult.options.first().stream.url)
     }
 }

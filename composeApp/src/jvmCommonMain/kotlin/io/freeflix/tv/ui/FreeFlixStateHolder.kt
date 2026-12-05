@@ -11,7 +11,9 @@ import io.freeflix.tv.data.model.MetaPreview
 import io.freeflix.tv.data.model.StreamOption
 import io.freeflix.tv.data.model.UserProfile
 import io.freeflix.tv.data.prefs.PreferredAudioMode
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.PreferredQuality
+import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.data.prefs.UserSettings
 import io.freeflix.tv.data.repository.DiscoverFeedData
 import io.freeflix.tv.data.repository.FreeFlixRepository
@@ -757,6 +759,11 @@ class FreeFlixStateHolder(
         scope.launch { repository.updateProfileQuality(profile, quality) }
     }
 
+    fun setPreferredLanguage(language: PreferredLanguage) {
+        val profile = currentProfile()
+        scope.launch { repository.updateProfileLanguage(profile, language) }
+    }
+
     fun setPreferredAudioMode(mode: PreferredAudioMode) {
         val profile = currentProfile()
         scope.launch { repository.updateProfileAudioMode(profile, mode) }
@@ -765,6 +772,10 @@ class FreeFlixStateHolder(
     fun setAutoSubtitlesFrench(enabled: Boolean) {
         val profile = currentProfile()
         scope.launch { repository.updateProfileAutoSubtitlesFrench(profile, enabled) }
+    }
+
+    fun setTrailerAutoplayMode(mode: TrailerAutoplayMode) {
+        scope.launch { repository.updateTrailerAutoplayMode(mode) }
     }
 
     fun dispose() {

@@ -20,8 +20,10 @@ import io.freeflix.tv.data.model.StreamFetchResult
 import io.freeflix.tv.data.model.SubtitleOption
 import io.freeflix.tv.data.model.UserProfile
 import io.freeflix.tv.data.prefs.PreferredAudioMode
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.PreferredQuality
 import io.freeflix.tv.data.prefs.SettingsStore
+import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.data.prefs.UserSettings
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -79,7 +81,8 @@ data class ResolvedPlaybackTarget(
     val episodes: List<EpisodeVideo>,
     val cast: List<CastMember> = emptyList(),
     val directors: List<String> = emptyList(),
-    val isFrenchOriginal: Boolean = false
+    val isFrenchOriginal: Boolean = false,
+    val isOriginalPreferredLanguage: Boolean = isFrenchOriginal
 )
 
 class FreeFlixRepository(
@@ -132,6 +135,14 @@ class FreeFlixRepository(
         latestSettings = preferences.current()
     }
 
+    suspend fun updateProfileLanguage(profile: UserProfile, language: PreferredLanguage) {
+        preferences.updateProfileData(profile) { it.copy(preferredLanguage = language.name) }
+        if (profile.syncWithStremioCloud) {
+            preferences.setPreferredLanguage(language)
+        }
+        latestSettings = preferences.current()
+    }
+
     suspend fun updateProfileAudioMode(profile: UserProfile, mode: PreferredAudioMode) {
         preferences.updateProfileData(profile) { it.copy(preferredAudioMode = mode.name) }
         if (profile.syncWithStremioCloud) {
@@ -145,6 +156,11 @@ class FreeFlixRepository(
         if (profile.syncWithStremioCloud) {
             preferences.setAutoSubtitlesFrench(enabled)
         }
+        latestSettings = preferences.current()
+    }
+
+    suspend fun updateTrailerAutoplayMode(mode: TrailerAutoplayMode) {
+        preferences.setTrailerAutoplayMode(mode)
         latestSettings = preferences.current()
     }
 
@@ -498,15 +514,22 @@ class FreeFlixRepository(
             addonClient.fetchStreams(addons, type, primaryStreamId, alternateStreamId)
         }
         val subsDeferred = async {
-            addonClient.fetchSubtitles(addons, type, primaryStreamId)
+            addonClient.fetchSubtitles(addons, type, primaryStreamId, effective.preferredLanguage)
         }
 
         val isFrenchOriginal = meta?.isFrenchOriginal() == true
+        val isOriginalPreferred = meta?.isOriginalLanguage(effective.preferredLanguage) == true
         val rawStreams = streamsDeferred.await()
+        val effectiveRankingMode = if (isOriginalPreferred && effective.preferredAudioMode == PreferredAudioMode.VOSTFR) {
+            PreferredAudioMode.VF
+        } else {
+            effective.preferredAudioMode
+        }
         val rankedStreams = StreamSelector.rankStreams(
             rawGroups = rawStreams,
             preferredQuality = effective.preferredQuality,
-            preferredAudioMode = if (isFrenchOriginal) PreferredAudioMode.VF else effective.preferredAudioMode
+            preferredAudioMode = effectiveRankingMode,
+            preferredLanguage = effective.preferredLanguage
         )
         val subtitles = subsDeferred.await()
 
@@ -530,7 +553,8 @@ class FreeFlixRepository(
             episodes = episodes,
             cast = meta?.initialCastMembers().orEmpty(),
             directors = meta?.director.orEmpty(),
-            isFrenchOriginal = isFrenchOriginal
+            isFrenchOriginal = isFrenchOriginal,
+            isOriginalPreferredLanguage = isOriginalPreferred
         )
     }
 

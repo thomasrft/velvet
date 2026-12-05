@@ -20,8 +20,10 @@ private data class DesktopSettingsDto(
     val authKey: String? = null,
     val userEmail: String? = null,
     val preferredQuality: String = PreferredQuality.UHD_4K.name,
+    val preferredLanguage: String = PreferredLanguage.FRENCH.name,
     val preferredAudioMode: String = PreferredAudioMode.VOSTFR.name,
     val autoSubtitlesFrench: Boolean = true,
+    val trailerAutoplayMode: String = TrailerAutoplayMode.WITH_SOUND.name,
     val profiles: List<UserProfile> = DefaultProfiles.ALL,
     val profilesData: Map<String, ProfilePreferencesData> = emptyMap(),
     val parentalPin: String = "1234",
@@ -32,9 +34,13 @@ private data class DesktopSettingsDto(
         userEmail = userEmail?.takeIf { it.isNotBlank() },
         preferredQuality = runCatching { PreferredQuality.valueOf(preferredQuality) }
             .getOrDefault(PreferredQuality.UHD_4K),
+        preferredLanguage = runCatching { PreferredLanguage.valueOf(preferredLanguage) }
+            .getOrDefault(PreferredLanguage.FRENCH),
         preferredAudioMode = runCatching { PreferredAudioMode.valueOf(preferredAudioMode) }
             .getOrDefault(PreferredAudioMode.VOSTFR),
         autoSubtitlesFrench = autoSubtitlesFrench,
+        trailerAutoplayMode = runCatching { TrailerAutoplayMode.valueOf(trailerAutoplayMode) }
+            .getOrDefault(TrailerAutoplayMode.WITH_SOUND),
         profiles = profiles.ifEmpty { DefaultProfiles.ALL },
         profilesData = profilesData,
         parentalPin = parentalPin.takeIf { it.length == 4 } ?: "1234",
@@ -75,12 +81,20 @@ class DesktopSettingsStore(
         update { it.copy(preferredQuality = quality) }
     }
 
+    override suspend fun setPreferredLanguage(language: PreferredLanguage) {
+        update { it.copy(preferredLanguage = language) }
+    }
+
     override suspend fun setPreferredAudioMode(mode: PreferredAudioMode) {
         update { it.copy(preferredAudioMode = mode) }
     }
 
     override suspend fun setAutoSubtitlesFrench(enabled: Boolean) {
         update { it.copy(autoSubtitlesFrench = enabled) }
+    }
+
+    override suspend fun setTrailerAutoplayMode(mode: TrailerAutoplayMode) {
+        update { it.copy(trailerAutoplayMode = mode) }
     }
 
     override suspend fun updateProfileData(
@@ -121,8 +135,10 @@ class DesktopSettingsStore(
                         authKey = next.authKey,
                         userEmail = next.userEmail,
                         preferredQuality = next.preferredQuality.name,
+                        preferredLanguage = next.preferredLanguage.name,
                         preferredAudioMode = next.preferredAudioMode.name,
                         autoSubtitlesFrench = next.autoSubtitlesFrench,
+                        trailerAutoplayMode = next.trailerAutoplayMode.name,
                         profiles = next.profiles,
                         profilesData = next.profilesData,
                         parentalPin = next.parentalPin,

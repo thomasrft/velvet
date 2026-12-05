@@ -78,6 +78,7 @@ import coil3.compose.AsyncImage
 import io.freeflix.tv.data.model.LibraryItem
 import io.freeflix.tv.data.model.MetaPreview
 import io.freeflix.tv.data.model.UserProfile
+import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.ui.screens.TrailerBackdropPlayer
 import io.freeflix.tv.ui.theme.FreeFlixColors
 
@@ -427,11 +428,14 @@ fun HeroBanner(
     onMoveDown: (() -> Boolean)? = null,
     onMoveUp: (() -> Boolean)? = null,
     trailerYoutubeIds: List<String> = emptyList(),
-    trailerActive: Boolean = false
+    trailerActive: Boolean = false,
+    trailerAutoplayMode: TrailerAutoplayMode = TrailerAutoplayMode.WITH_SOUND
 ) {
     val bannerHeight = if (isCompact) 470.dp else 320.dp
     var trailerPlaying by remember(item.id) { mutableStateOf(false) }
-    var trailerMuted by remember(item.id) { mutableStateOf(false) }
+    var trailerMuted by remember(item.id, trailerAutoplayMode) {
+        mutableStateOf(trailerAutoplayMode == TrailerAutoplayMode.MUTED)
+    }
 
     Box(
         modifier = modifier
@@ -448,7 +452,7 @@ fun HeroBanner(
         if (trailerYoutubeIds.isNotEmpty()) {
             TrailerBackdropPlayer(
                 youtubeIds = trailerYoutubeIds,
-                active = trailerActive && !isCompact,
+                active = trailerActive && !isCompact && trailerAutoplayMode != TrailerAutoplayMode.OFF,
                 muted = trailerMuted,
                 dwellMs = 1_800L,
                 onPlayingChanged = { trailerPlaying = it },

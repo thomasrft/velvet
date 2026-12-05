@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.freeflix.tv.data.model.LibraryItem
 import io.freeflix.tv.data.model.MetaPreview
+import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.ui.HomeUiState
 import io.freeflix.tv.ui.components.ContinueWatchingCard
 import io.freeflix.tv.ui.components.FreeFlixButton
@@ -52,6 +53,7 @@ fun HomeScreen(
     state: HomeUiState,
     isCompact: Boolean,
     isPlaybackBusy: Boolean = false,
+    trailerAutoplayMode: TrailerAutoplayMode = TrailerAutoplayMode.WITH_SOUND,
     isInMyList: (String) -> Boolean,
     onRetry: () -> Unit,
     onPlayOneClick: (MetaPreview) -> Unit,
@@ -204,7 +206,11 @@ fun HomeScreen(
                                 }
                             } else null,
                             trailerYoutubeIds = feed.heroTrailerIds,
-                            trailerActive = !isCompact && !isPlaybackBusy && heroAtTop,
+                            trailerActive = !isCompact &&
+                                !isPlaybackBusy &&
+                                heroAtTop &&
+                                trailerAutoplayMode != TrailerAutoplayMode.OFF,
+                            trailerAutoplayMode = trailerAutoplayMode,
                             modifier = Modifier.onFocusChanged { focusState ->
                                 if (!heroHadFocus && focusState.hasFocus) {
                                     scope.launch { listState.animateScrollToItem(0, 0) }

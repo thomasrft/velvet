@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.freeflix.tv.data.model.UserProfile
 import io.freeflix.tv.data.prefs.PreferredAudioMode
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.PreferredQuality
+import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.data.prefs.UserSettings
 import io.freeflix.tv.ui.components.FreeFlixButton
 import io.freeflix.tv.ui.theme.FreeFlixColors
@@ -43,8 +45,10 @@ fun SettingsScreen(
     addonsCount: Int,
     isCompact: Boolean,
     onSetQuality: (PreferredQuality) -> Unit,
+    onSetLanguage: (PreferredLanguage) -> Unit,
     onSetAudioMode: (PreferredAudioMode) -> Unit,
     onSetAutoSubsFrench: (Boolean) -> Unit,
+    onSetTrailerAutoplayMode: (TrailerAutoplayMode) -> Unit,
     onSetParentalPinEnabled: (Boolean) -> Unit,
     onChangeParentalPin: (String) -> Unit,
     onSwitchProfile: () -> Unit,
@@ -117,8 +121,27 @@ fun SettingsScreen(
             }
 
             SettingsCard(
-                title = "Langue prioritaire · ${activeProfile.name}",
-                subtitle = "Privilégie les sorties VOSTFR/Multi ou VF lors du lancement automatique.",
+                title = "Langue préférée · ${activeProfile.name}",
+                subtitle = "Langue cible pour l'audio, la détection de VO native et les sous-titres.",
+                isCompact = isCompact
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PreferredLanguage.entries.forEach { lang ->
+                        ChoiceButton(
+                            label = lang.label,
+                            selected = effective.preferredLanguage == lang,
+                            onClick = { onSetLanguage(lang) }
+                        )
+                    }
+                }
+            }
+
+            SettingsCard(
+                title = "Mode audio · ${activeProfile.name}",
+                subtitle = "Privilégie la VO avec sous-titres, la piste doublée, ou la VO pure sans sous-titres.",
                 isCompact = isCompact
             ) {
                 FlowRow(
@@ -136,8 +159,8 @@ fun SettingsScreen(
             }
 
             SettingsCard(
-                title = "Sous-titres français automatiques · ${activeProfile.name}",
-                subtitle = "Active automatiquement une piste de sous-titres FR dès le démarrage.",
+                title = "Sous-titres automatiques (${effective.preferredLanguage.label}) · ${activeProfile.name}",
+                subtitle = "Active les sous-titres ${effective.preferredLanguage.label} en mode VO + Sous-titres (coupés automatiquement si l'audio est déjà en ${effective.preferredLanguage.label}).",
                 isCompact = isCompact
             ) {
                 FlowRow(
@@ -154,6 +177,25 @@ fun SettingsScreen(
                         selected = !effective.autoSubtitlesFrench,
                         onClick = { onSetAutoSubsFrench(false) }
                     )
+                }
+            }
+
+            SettingsCard(
+                title = "Bandes-annonces en autoplay",
+                subtitle = "Lecture automatique en arrière-plan sur l'accueil et les fiches (Android / TV).",
+                isCompact = isCompact
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TrailerAutoplayMode.entries.forEach { mode ->
+                        ChoiceButton(
+                            label = mode.label,
+                            selected = settings.trailerAutoplayMode == mode,
+                            onClick = { onSetTrailerAutoplayMode(mode) }
+                        )
+                    }
                 }
             }
 

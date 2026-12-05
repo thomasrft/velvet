@@ -10,6 +10,7 @@ import io.freeflix.tv.data.model.StreamItem
 import io.freeflix.tv.data.model.StreamResponse
 import io.freeflix.tv.data.model.SubtitleOption
 import io.freeflix.tv.data.model.SubtitlesResponse
+import io.freeflix.tv.data.prefs.PreferredLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -171,7 +172,8 @@ class AddonClient(
     suspend fun fetchSubtitles(
         addons: List<InstalledAddon>,
         type: String,
-        videoId: String
+        videoId: String,
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH
     ): List<SubtitleOption> = coroutineScope {
         val subAddons = addons.filter { addon ->
             addon.manifest.supportsResource("subtitles", type, videoId)
@@ -190,13 +192,15 @@ class AddonClient(
                         json.decodeFromString<SubtitlesResponse>(body).subtitles.mapNotNull { sub ->
                             if (sub.url.isBlank()) return@mapNotNull null
                             val isFr = isFrenchLanguage(sub.lang)
+                            val isPref = preferredLanguage.matchesCode(sub.lang)
                             SubtitleOption(
                                 id = sub.id.ifBlank { sub.url },
                                 url = sub.url,
                                 langCode = sub.lang,
                                 displayLabel = formatLangLabel(sub.lang),
                                 addonName = addonName,
-                                isFrench = isFr
+                                isFrench = isFr,
+                                isPreferred = isPref
                             )
                         }
                     }.getOrDefault(emptyList())
@@ -205,7 +209,8 @@ class AddonClient(
         }.awaitAll().flatten()
 
         collected.distinctBy { it.url }.sortedWith(
-            compareByDescending<SubtitleOption> { it.isFrench }
+            compareByDescending<SubtitleOption> { it.isPreferred }
+                .thenByDescending { it.isFrench }
                 .thenBy { it.displayLabel }
         )
     }

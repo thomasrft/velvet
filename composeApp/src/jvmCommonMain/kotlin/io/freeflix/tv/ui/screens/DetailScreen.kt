@@ -55,6 +55,7 @@ import coil3.compose.AsyncImage
 import io.freeflix.tv.data.model.EpisodeVideo
 import io.freeflix.tv.data.model.MetaDetail
 import io.freeflix.tv.data.model.MetaPreview
+import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.ui.DetailUiState
 import io.freeflix.tv.ui.components.BadgePill
 import io.freeflix.tv.ui.components.FreeFlixButton
@@ -67,6 +68,7 @@ fun DetailScreen(
     state: DetailUiState,
     isCompact: Boolean,
     isPlaybackBusy: Boolean = false,
+    trailerAutoplayMode: TrailerAutoplayMode = TrailerAutoplayMode.WITH_SOUND,
     onBack: () -> Unit,
     onPlayOneClick: (MetaDetail, EpisodeVideo?) -> Unit,
     onShowSourcePicker: (MetaDetail, EpisodeVideo?) -> Unit,
@@ -132,13 +134,16 @@ fun DetailScreen(
             detail.trailerYoutubeIds()
         }
         var trailerPlaying by remember(detail.id) { mutableStateOf(false) }
-        var trailerMuted by remember(detail.id) { mutableStateOf(isCompact) }
+        var trailerMuted by remember(detail.id, trailerAutoplayMode) {
+            mutableStateOf(isCompact || trailerAutoplayMode == TrailerAutoplayMode.MUTED)
+        }
         val heroVisible by remember {
             derivedStateOf {
                 listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 180
             }
         }
-        val trailerActive = heroVisible &&
+        val trailerActive = trailerAutoplayMode != TrailerAutoplayMode.OFF &&
+            heroVisible &&
             state.sourcePickerOptions == null &&
             !isPlaybackBusy &&
             trailerIds.isNotEmpty()

@@ -51,6 +51,7 @@ object DefaultProfiles {
 @Serializable
 data class ProfilePreferencesData(
     val preferredQuality: String = "UHD_4K",
+    val preferredLanguage: String = "FRENCH",
     val preferredAudioMode: String = "VOSTFR",
     val autoSubtitlesFrench: Boolean = true,
     val myList: List<LibraryItem> = emptyList(),

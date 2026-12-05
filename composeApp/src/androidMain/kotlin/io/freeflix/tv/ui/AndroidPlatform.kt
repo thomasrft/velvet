@@ -167,8 +167,12 @@ actual fun FreeFlixPlayerScreen(
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var activeModal by remember { mutableStateOf(AndroidPlayerModal.NONE) }
 
-    val preferFrenchAudio = settings.preferredAudioMode == PreferredAudioMode.VF || target.isFrenchOriginal
-    val shouldAutoSubFrench = settings.autoSubtitlesFrench && !preferFrenchAudio
+    val targetLang = settings.preferredLanguage
+    val preferTargetAudio = settings.preferredAudioMode == PreferredAudioMode.VF ||
+        (target.isOriginalPreferredLanguage && settings.preferredAudioMode != PreferredAudioMode.ORIGINAL_ONLY)
+    val shouldAutoSubTarget = settings.autoSubtitlesFrench &&
+        settings.preferredAudioMode == PreferredAudioMode.VOSTFR &&
+        !preferTargetAudio
     var userOverrodeSubtitles by remember(target.videoId) { mutableStateOf(false) }
 
     var audioTracks by remember { mutableStateOf<List<TrackChoice>>(emptyList()) }
@@ -237,15 +241,15 @@ actual fun FreeFlixPlayerScreen(
         }
     }
 
-    LaunchedEffect(target.videoId, preferFrenchAudio, shouldAutoSubFrench) {
+    LaunchedEffect(target.videoId, targetLang, preferTargetAudio, shouldAutoSubTarget) {
         val params = trackSelector.buildUponParameters()
             .setPreferredAudioLanguage(
-                if (preferFrenchAudio) "fr" else "en"
+                if (preferTargetAudio) targetLang.iso639_1 else "en"
             )
             .apply {
-                if (shouldAutoSubFrench) {
+                if (shouldAutoSubTarget) {
                     setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    setPreferredTextLanguage("fr")
+                    setPreferredTextLanguage(targetLang.iso639_1)
                     setSelectUndeterminedTextLanguage(true)
                 } else {
                     setPreferredTextLanguage(null)
@@ -271,15 +275,25 @@ actual fun FreeFlixPlayerScreen(
                 setDefaultRequestProperties(headers)
             }
         }
-        val firstFrenchSubUrl = target.subtitles.firstOrNull { it.isFrench }?.url
+        val firstPreferredSubUrl = target.subtitles
+            .firstOrNull { it.isPreferred || targetLang.matchesCode(it.langCode) }
+            ?.url
         val subtitleConfigs = target.subtitles.take(12).map { sub ->
             val mime = guessSubtitleMimeType(sub)
-            val flags = if (shouldAutoSubFrench && sub.url == firstFrenchSubUrl) {
+            val flags = if (shouldAutoSubTarget && sub.url == firstPreferredSubUrl) {
                 C.SELECTION_FLAG_DEFAULT
             } else 0
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
                 .setMimeType(mime)
-                .setLanguage(sub.langCode.ifBlank { if (sub.isFrench) "fr" else "und" })
+                .setLanguage(
+                    sub.langCode.ifBlank {
+                        when {
+                            sub.isPreferred -> targetLang.iso639_1
+                            sub.isFrench -> "fr"
+                            else -> "und"
+                        }
+                    }
+                )
                 .setLabel("${sub.displayLabel} (${sub.addonName})")
                 .setSelectionFlags(flags)
                 .build()
@@ -350,19 +364,12 @@ actual fun FreeFlixPlayerScreen(
                 audioTracks = audios
                 textTracks = texts
 
-                val normalizedAudioLang = selectedAudioLang?.trim()?.lowercase(Locale.ROOT)
-                val isFrenchAudioSelected = normalizedAudioLang != null && (
-                    normalizedAudioLang == "fr" ||
-                        normalizedAudioLang == "fre" ||
-                        normalizedAudioLang == "fra" ||
-                        normalizedAudioLang.startsWith("fr-") ||
-                        normalizedAudioLang.startsWith("fr_")
-                    )
+                val isTargetAudioSelected = selectedAudioLang != null && targetLang.matchesCode(selectedAudioLang)
                 if (!userOverrodeSubtitles &&
-                    normalizedAudioLang != null &&
+                    selectedAudioLang != null &&
                     settings.preferredAudioMode == PreferredAudioMode.VOSTFR
                 ) {
-                    val shouldDisableText = isFrenchAudioSelected || !settings.autoSubtitlesFrench
+                    val shouldDisableText = isTargetAudioSelected || !settings.autoSubtitlesFrench
                     val currentlyDisabled = trackSelector.parameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
                     if (shouldDisableText && !currentlyDisabled) {
                         trackSelector.parameters = trackSelector.buildUponParameters()
@@ -372,7 +379,7 @@ actual fun FreeFlixPlayerScreen(
                     } else if (!shouldDisableText && currentlyDisabled) {
                         trackSelector.parameters = trackSelector.buildUponParameters()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .setPreferredTextLanguage("fr")
+                            .setPreferredTextLanguage(targetLang.iso639_1)
                             .setSelectUndeterminedTextLanguage(true)
                             .build()
                     }
