@@ -165,14 +165,22 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Velvet"
             packageVersion = "1.0.0"
-            description = "Velvet — Client Cinéma Stremio + Debrid"
+            description = "Velvet - Streamlined Stremio cinema and series client"
+            vendor = "Velvet"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec")
 
             macOS {
+                bundleID = "io.velvet.desktop"
                 iconFile.set(project.file("src/desktopMain/resources/icon.icns"))
             }
             linux {
+                packageName = "velvet"
                 iconFile.set(project.file("src/desktopMain/resources/icon.png"))
+            }
+            windows {
+                menuGroup = "Velvet"
+                shortcut = true
+                upgradeUuid = "9d4f7c1e-3a28-4f6b-9c12-7e8a4b3c5d01"
             }
         }
     }

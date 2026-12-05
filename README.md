@@ -9,6 +9,17 @@ One shared codebase (`composeApp`) targeting:
 
 ---
 
+## Download
+
+Prebuilt installers are published on the [**Releases page**](https://github.com/thomasrft/velvet/releases/latest):
+
+- **Android / Google TV** (`.apk`): sideload via Downloader, Send Files to TV, or `adb install -r Velvet-*-android.apk`
+- **macOS** (`.dmg`): Apple Silicon — open the `.dmg` and drag `Velvet.app` into `Applications` (recommended: `brew install mpv`)
+- **Windows** (`.msi`): run the MSI installer
+- **Linux** (`.deb`): install with `sudo apt install ./velvet_*.deb`
+
+---
+
 ## Why Velvet?
 
 Stremio is extremely flexible, but its default interface often fails the **“living-room couch test”** for non-technical family members:
