@@ -19,7 +19,8 @@ class DesktopMediaLauncherTest {
                 startSeconds = 120L,
                 preferredAudioLang = "eng,en,fre",
                 preferredSubLang = "fre,fra,fr",
-                ipcSocketPath = "/tmp/mpv.sock"
+                ipcSocketPath = "/tmp/mpv.sock",
+                initialSubtitleDelaySeconds = -1.25
             )
         )
 
@@ -30,6 +31,7 @@ class DesktopMediaLauncherTest {
         assertTrue(cmd.contains("--input-ipc-server=/tmp/mpv.sock"))
         assertTrue(cmd.contains("--http-header-fields=User-Agent: FreeFlix/1.0"))
         assertTrue(cmd.contains("--slang=fre,fra,fr"))
+        assertTrue(cmd.contains("--sub-delay=-1.250"))
     }
 
     @Test

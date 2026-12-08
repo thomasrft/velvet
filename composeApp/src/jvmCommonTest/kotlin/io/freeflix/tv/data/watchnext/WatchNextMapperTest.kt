@@ -188,4 +188,62 @@ class WatchNextMapperTest {
         )
         assertTrue(finalCompleted is WatchNextProgressAction.Remove)
     }
+
+    @Test
+    fun `fromLibraryItems emits NEXT_EPISODE for queued series and ignores caught-up or unreleased next`() {
+        val queued = LibraryItem(
+            id = "tt_queued",
+            name = "The Bear",
+            type = "series",
+            background = "https://img/bear/bg.jpg",
+            state = LibraryState(
+                lastWatched = "2026-12-01T21:00:00.000Z",
+                timeOffset = 0L,
+                duration = 0L,
+                flaggedWatched = 0,
+                videoId = "tt_queued:2:3",
+                season = 2,
+                episode = 3
+            )
+        )
+        val caughtUp = queued.copy(
+            id = "tt_done_series",
+            name = "Dark",
+            state = queued.state.copy(flaggedWatched = 1)
+        )
+
+        val entries = WatchNextMapper.fromLibraryItems(DefaultProfiles.PRIMARY, listOf(queued, caughtUp))
+        assertEquals(1, entries.size)
+        val entry = entries.first()
+        assertEquals("tt_queued", entry.itemId)
+        assertEquals(WatchNextKind.NEXT_EPISODE, entry.kind)
+        assertEquals(0L, entry.playbackPositionMs)
+        assertEquals("Épisode suivant · S2 · E3", entry.description)
+
+        val ep1 = EpisodeVideo(id = "tt_rel:1:1", title = "Ep 1", season = 1, episode = 1, released = "2025-01-01T00:00:00Z")
+        val epFuture = EpisodeVideo(id = "tt_rel:1:2", title = "Ep 2", season = 1, episode = 2, released = "2035-01-08T00:00:00Z")
+        val target = ResolvedPlaybackTarget(
+            itemId = "tt_rel",
+            type = "series",
+            title = "Future Show",
+            subtitle = "S1 · E1",
+            posterUrl = null,
+            backdropUrl = null,
+            videoId = ep1.id,
+            season = 1,
+            episode = 1,
+            resumeOffsetMs = 0L,
+            streams = StreamFetchResult(options = emptyList(), skippedP2pCount = 0),
+            subtitles = emptyList(),
+            episodes = listOf(ep1, epFuture)
+        )
+        val action = WatchNextMapper.fromPlaybackProgress(
+            profile = DefaultProfiles.PRIMARY,
+            target = target,
+            positionMs = 950_000L,
+            durationMs = 1_000_000L,
+            nowMs = 1_767_225_600_000L // 2026-01-01 UTC
+        )
+        assertTrue(action is WatchNextProgressAction.Remove)
+    }
 }

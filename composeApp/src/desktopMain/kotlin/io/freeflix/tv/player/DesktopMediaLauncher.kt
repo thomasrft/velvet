@@ -1,6 +1,8 @@
 package io.freeflix.tv.player
 
 import io.freeflix.tv.data.api.StremioJson
+import io.freeflix.tv.data.prefs.SubtitleBackgroundStyle
+import io.freeflix.tv.data.prefs.SubtitleStyleConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.booleanOrNull
@@ -16,6 +18,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import kotlin.math.abs
 
 enum class DesktopPlayerKind(val displayName: String, val supportsIpc: Boolean) {
     MPV("mpv", supportsIpc = true),
@@ -37,7 +40,9 @@ data class DesktopLaunchRequest(
     val startSeconds: Long = 0L,
     val preferredAudioLang: String = "eng,en",
     val preferredSubLang: String? = "fre,fra,fr",
-    val ipcSocketPath: String? = null
+    val ipcSocketPath: String? = null,
+    val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
+    val initialSubtitleDelaySeconds: Double = 0.0
 )
 
 data class MpvPlaybackStatus(
@@ -123,9 +128,37 @@ object DesktopMediaLauncher {
             "--force-window=yes",
             "--keep-open=yes",
             "--title=${req.title}",
-            "--alang=${req.preferredAudioLang}"
+            "--alang=${req.preferredAudioLang}",
+            "--sub-scale=${String.format(Locale.US, "%.2f", req.subtitleStyle.size.mpvScale)}",
+            "--sub-color=${req.subtitleStyle.color.mpvHex}",
+            "--sub-pos=${req.subtitleStyle.position.mpvSubPos}"
         )
+        when (req.subtitleStyle.background) {
+            SubtitleBackgroundStyle.SHADOW -> {
+                args += "--sub-back-color=#00000000"
+                args += "--sub-border-size=2.0"
+                args += "--sub-shadow-offset=2"
+            }
+            SubtitleBackgroundStyle.OUTLINE -> {
+                args += "--sub-back-color=#00000000"
+                args += "--sub-border-size=3.2"
+                args += "--sub-shadow-offset=0"
+            }
+            SubtitleBackgroundStyle.SEMI_BOX -> {
+                args += "--sub-back-color=#A6000000"
+                args += "--sub-border-size=1.2"
+                args += "--sub-shadow-offset=0"
+            }
+            SubtitleBackgroundStyle.SOLID_BOX -> {
+                args += "--sub-back-color=#E6000000"
+                args += "--sub-border-size=1.2"
+                args += "--sub-shadow-offset=0"
+            }
+        }
         req.preferredSubLang?.let { args += "--slang=$it" }
+        if (abs(req.initialSubtitleDelaySeconds) > 0.001) {
+            args += "--sub-delay=${String.format(Locale.US, "%.3f", req.initialSubtitleDelaySeconds)}"
+        }
         if (req.startSeconds > 5L) {
             args += "--start=${req.startSeconds}"
         }
@@ -250,6 +283,33 @@ class MpvIpcClient(private val socketPath: String) {
 
     fun seekBySeconds(deltaSeconds: Int): Boolean =
         sendCommand("""{"command":["seek",$deltaSeconds,"relative"]}""")
+
+    fun seekToSeconds(positionSeconds: Double): Boolean {
+        val formatted = String.format(Locale.US, "%.3f", positionSeconds.coerceAtLeast(0.0))
+        return sendCommand("""{"command":["seek",$formatted,"absolute"]}""")
+    }
+
+    fun setSubtitleDelaySeconds(delaySeconds: Double): Boolean {
+        val formatted = String.format(Locale.US, "%.3f", delaySeconds)
+        return sendCommand("""{"command":["set_property","sub-delay",$formatted]}""")
+    }
+
+    fun setSubtitleStyle(style: SubtitleStyleConfig): Boolean {
+        val scaleStr = String.format(Locale.US, "%.2f", style.size.mpvScale)
+        val okScale = sendCommand("""{"command":["set_property","sub-scale",$scaleStr]}""")
+        val okColor = sendCommand("""{"command":["set_property","sub-color","${style.color.mpvHex}"]}""")
+        val okPos = sendCommand("""{"command":["set_property","sub-pos",${style.position.mpvSubPos}]}""")
+        val (backColor, borderSize, shadowOffset) = when (style.background) {
+            SubtitleBackgroundStyle.SHADOW -> Triple("#00000000", "2.0", "2")
+            SubtitleBackgroundStyle.OUTLINE -> Triple("#00000000", "3.2", "0")
+            SubtitleBackgroundStyle.SEMI_BOX -> Triple("#A6000000", "1.2", "0")
+            SubtitleBackgroundStyle.SOLID_BOX -> Triple("#E6000000", "1.2", "0")
+        }
+        sendCommand("""{"command":["set_property","sub-back-color","$backColor"]}""")
+        sendCommand("""{"command":["set_property","sub-border-size",$borderSize]}""")
+        sendCommand("""{"command":["set_property","sub-shadow-offset",$shadowOffset]}""")
+        return okScale && okColor && okPos
+    }
 
     fun quit(): Boolean = sendCommand("""{"command":["quit"]}""")
 

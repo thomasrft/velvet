@@ -1,5 +1,6 @@
 package io.freeflix.tv.data.watchnext
 
+import io.freeflix.tv.data.domain.WatchedStateHelper
 import io.freeflix.tv.data.model.LibraryItem
 import io.freeflix.tv.data.model.UserProfile
 import io.freeflix.tv.data.repository.ResolvedPlaybackTarget
@@ -34,11 +35,8 @@ object WatchNextMapper {
         return items
             .asSequence()
             .filter { item ->
-                if (item.removed || item.id.isBlank() || item.name.isBlank()) return@filter false
-                val offset = item.state.timeOffset
-                val duration = item.state.duration
-                offset > MIN_PROGRESS_MS &&
-                    (duration <= 0L || offset < (duration * LIBRARY_COMPLETION_RATIO).toLong())
+                if (item.name.isBlank()) return@filter false
+                WatchedStateHelper.isContinueWatchingEligible(item)
             }
             .map { item ->
                 val timestamp = parseIsoUtcMillis(item.state.lastWatched ?: item.mtime ?: item.ctime) ?: nowMs
@@ -48,14 +46,20 @@ object WatchNextMapper {
                 val isBackdrop = backdrop != null
                 val season = item.state.season.coerceAtLeast(0)
                 val episode = item.state.episode.coerceAtLeast(0)
-                val description = if (item.type == "series" && season > 0 && episode > 0) {
-                    "S$season · E$episode — Reprendre sur Velvet"
-                } else {
-                    "Reprendre sur Velvet"
+                val isQueuedNext = WatchedStateHelper.isQueuedNextEpisode(item)
+
+                val kind = if (isQueuedNext) WatchNextKind.NEXT_EPISODE else WatchNextKind.CONTINUE
+                val description = when {
+                    isQueuedNext -> "Épisode suivant · S$season · E$episode"
+                    item.type == "series" && season > 0 && episode > 0 ->
+                        "S$season · E$episode — Reprendre sur Velvet"
+                    else -> "Reprendre sur Velvet"
                 }
                 val episodeTitle = if (item.type == "series" && season > 0 && episode > 0) {
                     "Saison $season · Épisode $episode"
                 } else null
+                val playbackPosMs = if (isQueuedNext) 0L else item.state.timeOffset.coerceAtLeast(0L)
+                val durMs = if (isQueuedNext) 0L else item.state.duration.coerceAtLeast(0L)
 
                 WatchNextEntry(
                     providerId = providerId(profile.id, item.type, item.id),
@@ -70,10 +74,10 @@ object WatchNextMapper {
                     videoId = item.state.videoId,
                     season = season,
                     episode = episode,
-                    playbackPositionMs = item.state.timeOffset.coerceAtLeast(0L),
-                    durationMs = item.state.duration.coerceAtLeast(0L),
+                    playbackPositionMs = playbackPosMs,
+                    durationMs = durMs,
                     lastEngagementUtcMs = timestamp,
-                    kind = WatchNextKind.CONTINUE,
+                    kind = kind,
                     deepLinkUri = WatchNextDeepLink.buildUri(
                         profileId = profile.id,
                         type = item.type,
@@ -82,7 +86,7 @@ object WatchNextMapper {
                         videoId = item.state.videoId,
                         season = season,
                         episode = episode,
-                        resumeOffsetMs = item.state.timeOffset.coerceAtLeast(0L),
+                        resumeOffsetMs = playbackPosMs,
                         posterUrl = poster,
                         backdropUrl = backdrop
                     )
@@ -112,10 +116,11 @@ object WatchNextMapper {
 
         if (completed) {
             if (target.type == "series") {
-                val currentIdx = target.episodes.indexOfFirst { it.id == target.videoId }
-                val nextEp = if (currentIdx >= 0 && currentIdx + 1 < target.episodes.size) {
-                    target.episodes[currentIdx + 1]
-                } else null
+                val nextEp = WatchedStateHelper.findNextReleasedEpisode(
+                    episodes = target.episodes,
+                    currentVideoId = target.videoId,
+                    nowMs = nowMs
+                )
 
                 if (nextEp != null) {
                     return WatchNextProgressAction.Upsert(

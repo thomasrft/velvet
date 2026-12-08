@@ -1,20 +1,34 @@
 package io.freeflix.tv.ui
 
+import io.freeflix.tv.data.api.AppUpdateChecker
+import io.freeflix.tv.data.api.AppUpdateState
 import io.freeflix.tv.data.api.LinkPollState
+import io.freeflix.tv.data.api.NoOpAppUpdater
+import io.freeflix.tv.data.api.PlatformAppUpdater
+import io.freeflix.tv.data.domain.CsvImportState
 import io.freeflix.tv.data.domain.DiscoverMediaFilter
 import io.freeflix.tv.data.domain.KidsContentFilter
+import io.freeflix.tv.data.domain.StreamAvailabilityFilter
+import io.freeflix.tv.data.domain.StreamingPlatform
+import io.freeflix.tv.data.domain.WatchedStateHelper
 import io.freeflix.tv.data.model.DefaultProfiles
 import io.freeflix.tv.data.model.EpisodeVideo
+import io.freeflix.tv.data.model.LibraryItem
 import io.freeflix.tv.data.model.LinkCodeResult
 import io.freeflix.tv.data.model.MetaDetail
 import io.freeflix.tv.data.model.MetaPreview
+import io.freeflix.tv.data.model.SeriesTrackPreference
 import io.freeflix.tv.data.model.StreamOption
 import io.freeflix.tv.data.model.UserProfile
+import io.freeflix.tv.data.prefs.AutoFrameRateMode
+import io.freeflix.tv.data.prefs.DolbyVisionPolicy
 import io.freeflix.tv.data.prefs.PreferredAudioMode
 import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.PreferredQuality
+import io.freeflix.tv.data.prefs.SubtitleStyleConfig
 import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.data.prefs.UserSettings
+import io.freeflix.tv.data.repository.AvailabilityScanProgress
 import io.freeflix.tv.data.repository.DiscoverFeedData
 import io.freeflix.tv.data.repository.FreeFlixRepository
 import io.freeflix.tv.data.repository.HomeFeedData
@@ -31,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -45,6 +60,8 @@ data class LoginUiState(
 data class HomeUiState(
     val isLoading: Boolean = false,
     val feed: HomeFeedData? = null,
+    val availabilityScan: AvailabilityScanProgress? = null,
+    val activeFilterLabel: String? = null,
     val errorMessage: String? = null
 )
 
@@ -52,6 +69,10 @@ data class DetailUiState(
     val isLoading: Boolean = false,
     val detail: MetaDetail? = null,
     val isInMyList: Boolean = false,
+    val libraryItem: LibraryItem? = null,
+    val watchedVideoIds: Set<String> = emptySet(),
+    val isMovieWatched: Boolean = false,
+    val isInContinueWatching: Boolean = false,
     val similarItems: List<MetaPreview> = emptyList(),
     val errorMessage: String? = null,
     val sourcePickerOptions: List<StreamOption>? = null
@@ -62,9 +83,17 @@ data class DiscoverUiState(
     val mediaFilter: DiscoverMediaFilter = DiscoverMediaFilter.ALL,
     val selectedGenre: String? = null,
     val isLoadingGenre: Boolean = false,
+    val selectedPlatform: StreamingPlatform? = null,
+    val isLoadingPlatform: Boolean = false,
     val feed: DiscoverFeedData? = null,
     val genreMovies: List<MetaPreview> = emptyList(),
     val genreSeries: List<MetaPreview> = emptyList(),
+    val platformMovies: List<MetaPreview> = emptyList(),
+    val platformSeries: List<MetaPreview> = emptyList(),
+    val availabilityScan: AvailabilityScanProgress? = null,
+    val genreAvailabilityScan: AvailabilityScanProgress? = null,
+    val platformAvailabilityScan: AvailabilityScanProgress? = null,
+    val activeFilterLabel: String? = null,
     val errorMessage: String? = null
 )
 
@@ -73,7 +102,46 @@ data class SearchUiState(
     val isSearching: Boolean = false,
     val movies: List<MetaPreview> = emptyList(),
     val series: List<MetaPreview> = emptyList(),
-    val hasSearched: Boolean = false
+    val rawMovies: List<MetaPreview> = emptyList(),
+    val rawSeries: List<MetaPreview> = emptyList(),
+    val verifiedAvailableKeys: Set<String> = emptySet(),
+    val verifiedUnavailableKeys: Set<String> = emptySet(),
+    val hideUnavailableResults: Boolean = false,
+    val hasSearched: Boolean = false,
+    val availabilityScan: AvailabilityScanProgress? = null,
+    val activeFilterLabel: String? = null,
+    val hiddenByFilterCount: Int = 0
+) {
+    val displayedMovies: List<MetaPreview>
+        get() {
+            val base = rawMovies.ifEmpty { movies }
+            return if (hideUnavailableResults && verifiedUnavailableKeys.isNotEmpty()) {
+                base.filterNot {
+                    StreamAvailabilityFilter.canonicalAvailabilityKey(it.type, it.id, it.imdbId) in verifiedUnavailableKeys
+                }
+            } else {
+                base
+            }
+        }
+
+    val displayedSeries: List<MetaPreview>
+        get() {
+            val base = rawSeries.ifEmpty { series }
+            return if (hideUnavailableResults && verifiedUnavailableKeys.isNotEmpty()) {
+                base.filterNot {
+                    StreamAvailabilityFilter.canonicalAvailabilityKey(it.type, it.id, it.imdbId) in verifiedUnavailableKeys
+                }
+            } else {
+                base
+            }
+        }
+}
+
+private data class PrefetchedEpisode(
+    val profileId: String,
+    val itemId: String,
+    val videoId: String,
+    val target: ResolvedPlaybackTarget
 )
 
 data class PlaybackSession(
@@ -92,20 +160,43 @@ data class AppUiState(
     val search: SearchUiState = SearchUiState(),
     val resolvingPlaybackMessage: String? = null,
     val playbackBannerError: String? = null,
-    val activePlayback: PlaybackSession? = null
+    val activePlayback: PlaybackSession? = null,
+    val updateState: AppUpdateState = AppUpdateState.Idle,
+    val csvImportState: CsvImportState = CsvImportState.Idle
 )
 
 class FreeFlixStateHolder(
     private val repository: FreeFlixRepository,
-    private val watchNextPublisher: WatchNextPublisher = NoOpWatchNextPublisher
+    private val watchNextPublisher: WatchNextPublisher = NoOpWatchNextPublisher,
+    private val updateChecker: AppUpdateChecker? = null,
+    private val appUpdater: PlatformAppUpdater = NoOpAppUpdater
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
+    val currentAppVersionName: String
+        get() = appUpdater.currentVersionName
+
+    val supportsInAppApkInstall: Boolean
+        get() = appUpdater.supportsInAppApkInstall
+
     private var linkPollingJob: Job? = null
     private var castEnrichJob: Job? = null
+    private var skipSegmentJob: Job? = null
+    private var homeJob: Job? = null
+    private var discoverJob: Job? = null
+    private var genreJob: Job? = null
+    private var platformJob: Job? = null
+    private var searchJob: Job? = null
+    private var similarJob: Job? = null
+    private var nextEpisodePrefetchJob: Job? = null
+    private var updateJob: Job? = null
+    private var csvImportJob: Job? = null
+    private var hasAutoCheckedUpdates = false
+    private var prefetchedNextEpisode: PrefetchedEpisode? = null
+    private var pendingSourcePickerTarget: ResolvedPlaybackTarget? = null
     private var pendingWatchNextRequest: WatchNextLaunchRequest? = null
 
     init {
@@ -121,6 +212,10 @@ class FreeFlixStateHolder(
                 }
                 if (!wasLoggedIn && isLoggedIn) {
                     stopLinkPolling()
+                }
+                if (!hasAutoCheckedUpdates && settings.updateSourceUrl.isNotBlank()) {
+                    hasAutoCheckedUpdates = true
+                    checkForUpdates(silent = true)
                 }
                 if (isLoggedIn && pendingWatchNextRequest != null) {
                     val pending = pendingWatchNextRequest
@@ -143,13 +238,12 @@ class FreeFlixStateHolder(
     }
 
     private fun executeWatchNextLaunch(request: WatchNextLaunchRequest) {
-        val configuredProfiles = _uiState.value.settings.profiles
-        val profile = configuredProfiles.firstOrNull { it.id == request.profileId }
+        val profiles = _uiState.value.settings.profiles
+        val profile = profiles.firstOrNull { it.id == request.profileId }
             ?: DefaultProfiles.byId(request.profileId)
-            ?: configuredProfiles.firstOrNull { it.syncWithStremioCloud }
-            ?: configuredProfiles.firstOrNull()
+            ?: profiles.firstOrNull()
             ?: DefaultProfiles.PRIMARY
-        castEnrichJob?.cancel()
+        cancelProfileJobs()
         _uiState.update {
             it.copy(
                 activeProfile = profile,
@@ -187,13 +281,13 @@ class FreeFlixStateHolder(
         )
     }
 
-    private fun currentProfile(): UserProfile = _uiState.value.activeProfile
-        ?: _uiState.value.settings.profiles.firstOrNull { it.syncWithStremioCloud }
-        ?: _uiState.value.settings.profiles.firstOrNull()
-        ?: DefaultProfiles.PRIMARY
+    private fun currentProfile(): UserProfile =
+        _uiState.value.activeProfile
+            ?: _uiState.value.settings.profiles.firstOrNull()
+            ?: DefaultProfiles.PRIMARY
 
     fun selectProfile(profile: UserProfile) {
-        castEnrichJob?.cancel()
+        cancelProfileJobs()
         _uiState.update {
             it.copy(
                 activeProfile = profile,
@@ -208,7 +302,7 @@ class FreeFlixStateHolder(
     }
 
     fun openProfileSwitcher() {
-        castEnrichJob?.cancel()
+        cancelProfileJobs()
         _uiState.update {
             it.copy(
                 activeProfile = null,
@@ -367,8 +461,10 @@ class FreeFlixStateHolder(
     fun logout() {
         scope.launch {
             stopLinkPolling()
-            castEnrichJob?.cancel()
+            cancelProfileJobs()
             pendingWatchNextRequest = null
+            pendingSourcePickerTarget = null
+            prefetchedNextEpisode = null
             watchNextPublisher.clearAll()
             repository.logout()
             _uiState.update {
@@ -383,30 +479,49 @@ class FreeFlixStateHolder(
 
     fun refreshHome(forceRefresh: Boolean = false) {
         val profile = currentProfile()
-        scope.launch {
+        homeJob?.cancel()
+        homeJob = scope.launch {
             _uiState.update {
-                it.copy(home = it.home.copy(isLoading = true, errorMessage = null))
+                it.copy(
+                    home = it.home.copy(
+                        isLoading = true,
+                        availabilityScan = null,
+                        errorMessage = null
+                    )
+                )
             }
-            runCatching { repository.loadHomeFeed(profile, forceRefresh) }
-                .onSuccess { feed ->
-                    if (currentProfile().id == profile.id) {
-                        _uiState.update {
-                            it.copy(home = HomeUiState(isLoading = false, feed = feed))
-                        }
-                    }
-                    launch {
-                        watchNextPublisher.syncProfileContinueWatching(profile, feed.continueWatching)
-                    }
-                }
-                .onFailure { err ->
+            var watchNextSynced = false
+            repository.observeHomeFeed(profile, forceRefresh)
+                .catch { err ->
                     if (currentProfile().id == profile.id) {
                         _uiState.update {
                             it.copy(
                                 home = it.home.copy(
                                     isLoading = false,
+                                    availabilityScan = null,
                                     errorMessage = err.message ?: "Impossible de charger votre accueil Stremio"
                                 )
                             )
+                        }
+                    }
+                }
+                .collect { emission ->
+                    if (currentProfile().id == profile.id) {
+                        _uiState.update {
+                            it.copy(
+                                home = HomeUiState(
+                                    isLoading = false,
+                                    feed = emission.feed,
+                                    availabilityScan = emission.scanProgress,
+                                    activeFilterLabel = emission.activeFilterLabel
+                                )
+                            )
+                        }
+                    }
+                    if (!watchNextSynced) {
+                        watchNextSynced = true
+                        launch {
+                            watchNextPublisher.syncProfileContinueWatching(profile, emission.feed.continueWatching)
                         }
                     }
                 }
@@ -421,29 +536,75 @@ class FreeFlixStateHolder(
         val profile = currentProfile()
         val q = (queryOverride ?: _uiState.value.search.query).trim()
         if (q.isBlank()) return
-        scope.launch {
+        searchJob?.cancel()
+        searchJob = scope.launch {
             _uiState.update {
-                it.copy(search = it.search.copy(query = q, isSearching = true))
-            }
-            val (movies, series) = runCatching { repository.search(profile, q) }
-                .getOrDefault(emptyList<MetaPreview>() to emptyList())
-            if (currentProfile().id == profile.id) {
-                _uiState.update {
-                    it.copy(
-                        search = it.search.copy(
-                            isSearching = false,
-                            movies = movies,
-                            series = series,
-                            hasSearched = true
-                        )
+                it.copy(
+                    search = it.search.copy(
+                        query = q,
+                        isSearching = true,
+                        verifiedAvailableKeys = emptySet(),
+                        verifiedUnavailableKeys = emptySet(),
+                        hideUnavailableResults = false,
+                        availabilityScan = null,
+                        hiddenByFilterCount = 0
                     )
-                }
+                )
             }
+            repository.observeSearch(profile, q)
+                .catch {
+                    if (currentProfile().id == profile.id) {
+                        _uiState.update {
+                            it.copy(
+                                search = it.search.copy(
+                                    isSearching = false,
+                                    movies = emptyList(),
+                                    series = emptyList(),
+                                    rawMovies = emptyList(),
+                                    rawSeries = emptyList(),
+                                    verifiedAvailableKeys = emptySet(),
+                                    verifiedUnavailableKeys = emptySet(),
+                                    hideUnavailableResults = false,
+                                    hasSearched = true,
+                                    availabilityScan = null,
+                                    hiddenByFilterCount = 0
+                                )
+                            )
+                        }
+                    }
+                }
+                .collect { emission ->
+                    if (currentProfile().id == profile.id) {
+                        _uiState.update {
+                            it.copy(
+                                search = it.search.copy(
+                                    isSearching = false,
+                                    movies = emission.movies,
+                                    series = emission.series,
+                                    rawMovies = emission.rawMovies,
+                                    rawSeries = emission.rawSeries,
+                                    verifiedAvailableKeys = emission.verifiedAvailableKeys,
+                                    verifiedUnavailableKeys = emission.verifiedUnavailableKeys,
+                                    hasSearched = true,
+                                    availabilityScan = emission.scanProgress,
+                                    activeFilterLabel = emission.activeFilterLabel,
+                                    hiddenByFilterCount = emission.hiddenByFilterCount
+                                )
+                            )
+                        }
+                    }
+                }
         }
+    }
+
+    fun setSearchHideUnavailableResults(hide: Boolean) {
+        _uiState.update { it.copy(search = it.search.copy(hideUnavailableResults = hide)) }
     }
 
     fun openDetail(type: String, id: String, preview: MetaPreview? = null) {
         val profile = currentProfile()
+        similarJob?.cancel()
+        pendingSourcePickerTarget = null
         scope.launch {
             val initialDetail = preview?.let {
                 MetaDetail(
@@ -459,12 +620,20 @@ class FreeFlixStateHolder(
                     genres = it.genres
                 )
             }
+            val initialLib = repository.getLibraryProgressItem(profile, id)
+            val initialWatched = repository.getWatchedVideoIds(profile, id)
             _uiState.update {
                 it.copy(
                     detail = DetailUiState(
                         isLoading = true,
                         detail = initialDetail,
-                        isInMyList = repository.isInMyList(profile, id)
+                        isInMyList = repository.isInMyList(profile, id),
+                        libraryItem = initialLib,
+                        watchedVideoIds = initialWatched,
+                        isMovieWatched = type == "movie" && id in initialWatched,
+                        isInContinueWatching = initialLib?.let { item ->
+                            WatchedStateHelper.isContinueWatchingEligible(item)
+                        } == true
                     )
                 )
             }
@@ -484,12 +653,20 @@ class FreeFlixStateHolder(
                 return@launch
             }
 
+            val libItem = repository.getLibraryProgressItem(profile, id)
+            val watchedIds = repository.getWatchedVideoIds(profile, id)
             _uiState.update {
                 it.copy(
                     detail = it.detail.copy(
                         isLoading = false,
                         detail = resolvedDetail,
                         isInMyList = repository.isInMyList(profile, id),
+                        libraryItem = libItem,
+                        watchedVideoIds = watchedIds,
+                        isMovieWatched = type == "movie" && id in watchedIds,
+                        isInContinueWatching = libItem?.let { item ->
+                            WatchedStateHelper.isContinueWatchingEligible(item)
+                        } == true,
                         errorMessage = if (resolvedDetail == null) {
                             "Détails indisponibles"
                         } else null
@@ -497,13 +674,57 @@ class FreeFlixStateHolder(
                 )
             }
             if (resolvedDetail != null) {
-                val similar = runCatching { repository.loadSimilarTitles(profile, resolvedDetail) }
-                    .getOrDefault(emptyList())
-                _uiState.update { state ->
-                    if (state.detail.detail?.id != resolvedDetail.id) state
-                    else state.copy(detail = state.detail.copy(similarItems = similar))
+                similarJob = launch {
+                    repository.observeSimilarTitles(profile, resolvedDetail)
+                        .catch { /* keep empty similar items */ }
+                        .collect { emission ->
+                            _uiState.update { state ->
+                                if (state.detail.detail?.id != resolvedDetail.id) state
+                                else state.copy(detail = state.detail.copy(similarItems = emission.items))
+                            }
+                        }
                 }
             }
+        }
+    }
+
+    fun toggleDetailWatched(detail: MetaDetail, episode: EpisodeVideo? = null) {
+        val profile = currentProfile()
+        scope.launch {
+            if (detail.type == "series" && episode != null) {
+                repository.toggleEpisodeWatched(profile, detail, episode)
+            } else {
+                repository.toggleMovieWatched(profile, detail)
+            }
+            refreshActiveDetailProgress(profile, detail.id)
+            refreshHome(forceRefresh = false)
+        }
+    }
+
+    fun removeFromContinueWatching(detail: MetaDetail) {
+        val profile = currentProfile()
+        scope.launch {
+            repository.removeFromContinueWatching(profile, detail.id)
+            refreshActiveDetailProgress(profile, detail.id)
+            refreshHome(forceRefresh = false)
+        }
+    }
+
+    private fun refreshActiveDetailProgress(profile: UserProfile, itemId: String) {
+        val libItem = repository.getLibraryProgressItem(profile, itemId)
+        val watchedIds = repository.getWatchedVideoIds(profile, itemId)
+        _uiState.update { state ->
+            val currentDetail = state.detail.detail ?: return@update state
+            if (currentDetail.id != itemId) return@update state
+            state.copy(
+                detail = state.detail.copy(
+                    isInMyList = repository.isInMyList(profile, itemId),
+                    libraryItem = libItem,
+                    watchedVideoIds = watchedIds,
+                    isMovieWatched = currentDetail.type == "movie" && itemId in watchedIds,
+                    isInContinueWatching = libItem?.let { WatchedStateHelper.isContinueWatchingEligible(it) } == true
+                )
+            )
         }
     }
 
@@ -516,31 +737,41 @@ class FreeFlixStateHolder(
 
     fun refreshDiscover() {
         val profile = currentProfile()
-        scope.launch {
+        discoverJob?.cancel()
+        discoverJob = scope.launch {
             _uiState.update {
-                it.copy(discover = it.discover.copy(isLoading = true, errorMessage = null))
+                it.copy(
+                    discover = it.discover.copy(
+                        isLoading = true,
+                        availabilityScan = null,
+                        errorMessage = null
+                    )
+                )
             }
-            runCatching { repository.loadDiscoverFeed(profile) }
-                .onSuccess { feed ->
+            repository.observeDiscoverFeed(profile)
+                .catch { err ->
                     if (currentProfile().id == profile.id) {
                         _uiState.update {
                             it.copy(
                                 discover = it.discover.copy(
                                     isLoading = false,
-                                    feed = feed,
-                                    errorMessage = null
+                                    availabilityScan = null,
+                                    errorMessage = err.message ?: "Impossible de charger les suggestions"
                                 )
                             )
                         }
                     }
                 }
-                .onFailure { err ->
+                .collect { emission ->
                     if (currentProfile().id == profile.id) {
                         _uiState.update {
                             it.copy(
                                 discover = it.discover.copy(
                                     isLoading = false,
-                                    errorMessage = err.message ?: "Impossible de charger les suggestions"
+                                    feed = emission.feed,
+                                    availabilityScan = emission.scanProgress,
+                                    activeFilterLabel = emission.activeFilterLabel,
+                                    errorMessage = null
                                 )
                             )
                         }
@@ -555,47 +786,133 @@ class FreeFlixStateHolder(
 
     fun selectDiscoverGenre(genre: String?) {
         val profile = currentProfile()
+        genreJob?.cancel()
+        platformJob?.cancel()
         _uiState.update {
             it.copy(
                 discover = it.discover.copy(
                     selectedGenre = genre,
                     isLoadingGenre = genre != null,
+                    genreAvailabilityScan = null,
                     genreMovies = if (genre == null) emptyList() else it.discover.genreMovies,
-                    genreSeries = if (genre == null) emptyList() else it.discover.genreSeries
+                    genreSeries = if (genre == null) emptyList() else it.discover.genreSeries,
+                    selectedPlatform = null,
+                    isLoadingPlatform = false,
+                    platformAvailabilityScan = null,
+                    platformMovies = emptyList(),
+                    platformSeries = emptyList()
                 )
             )
         }
         if (genre == null) return
-        scope.launch {
-            val (movies, series) = runCatching { repository.loadGenreDiscover(profile, genre) }
-                .getOrDefault(emptyList<MetaPreview>() to emptyList())
-            _uiState.update { state ->
-                if (state.discover.selectedGenre != genre || currentProfile().id != profile.id) state
-                else state.copy(
-                    discover = state.discover.copy(
-                        isLoadingGenre = false,
-                        genreMovies = movies,
-                        genreSeries = series
-                    )
+        genreJob = scope.launch {
+            repository.observeGenreDiscover(profile, genre)
+                .catch {
+                    _uiState.update { state ->
+                        if (state.discover.selectedGenre != genre || currentProfile().id != profile.id) state
+                        else state.copy(
+                            discover = state.discover.copy(
+                                isLoadingGenre = false,
+                                genreAvailabilityScan = null,
+                                genreMovies = emptyList(),
+                                genreSeries = emptyList()
+                            )
+                        )
+                    }
+                }
+                .collect { emission ->
+                    _uiState.update { state ->
+                        if (state.discover.selectedGenre != genre || currentProfile().id != profile.id) state
+                        else state.copy(
+                            discover = state.discover.copy(
+                                isLoadingGenre = false,
+                                genreMovies = emission.movies,
+                                genreSeries = emission.series,
+                                genreAvailabilityScan = emission.scanProgress,
+                                activeFilterLabel = emission.activeFilterLabel ?: state.discover.activeFilterLabel
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun selectDiscoverPlatform(platform: StreamingPlatform?) {
+        val profile = currentProfile()
+        platformJob?.cancel()
+        genreJob?.cancel()
+        _uiState.update {
+            it.copy(
+                discover = it.discover.copy(
+                    selectedPlatform = platform,
+                    isLoadingPlatform = platform != null,
+                    platformAvailabilityScan = null,
+                    platformMovies = if (platform == null) emptyList() else it.discover.platformMovies,
+                    platformSeries = if (platform == null) emptyList() else it.discover.platformSeries,
+                    selectedGenre = null,
+                    isLoadingGenre = false,
+                    genreAvailabilityScan = null,
+                    genreMovies = emptyList(),
+                    genreSeries = emptyList()
                 )
-            }
+            )
+        }
+        if (platform == null) return
+        platformJob = scope.launch {
+            repository.observePlatformDiscover(profile, platform)
+                .catch {
+                    _uiState.update { state ->
+                        if (state.discover.selectedPlatform != platform || currentProfile().id != profile.id) state
+                        else state.copy(
+                            discover = state.discover.copy(
+                                isLoadingPlatform = false,
+                                platformAvailabilityScan = null,
+                                platformMovies = emptyList(),
+                                platformSeries = emptyList()
+                            )
+                        )
+                    }
+                }
+                .collect { emission ->
+                    _uiState.update { state ->
+                        if (state.discover.selectedPlatform != platform || currentProfile().id != profile.id) state
+                        else state.copy(
+                            discover = state.discover.copy(
+                                isLoadingPlatform = false,
+                                platformMovies = emission.movies,
+                                platformSeries = emission.series,
+                                platformAvailabilityScan = emission.scanProgress,
+                                activeFilterLabel = emission.activeFilterLabel ?: state.discover.activeFilterLabel
+                            )
+                        )
+                    }
+                }
         }
     }
 
     fun pickSurpriseItem(): MetaPreview? {
         val disc = _uiState.value.discover
-        val feed = disc.feed ?: return null
+        val feed = disc.feed
         val pool = when {
+            disc.selectedPlatform != null -> when (disc.mediaFilter) {
+                DiscoverMediaFilter.ALL -> disc.platformMovies + disc.platformSeries
+                DiscoverMediaFilter.MOVIES -> disc.platformMovies
+                DiscoverMediaFilter.SERIES -> disc.platformSeries
+            }
             disc.selectedGenre != null -> when (disc.mediaFilter) {
                 DiscoverMediaFilter.ALL -> disc.genreMovies + disc.genreSeries
                 DiscoverMediaFilter.MOVIES -> disc.genreMovies
                 DiscoverMediaFilter.SERIES -> disc.genreSeries
             }
+            feed == null -> emptyList()
             disc.mediaFilter == DiscoverMediaFilter.MOVIES ->
-                feed.forYouItems.filter { it.type == "movie" } + feed.topMovies + feed.newReleasesMovies
+                feed.forYouItems.filter { it.type == "movie" } +
+                    feed.platformTrendingMovies + feed.topMovies + feed.newReleasesMovies
             disc.mediaFilter == DiscoverMediaFilter.SERIES ->
-                feed.forYouItems.filter { it.type == "series" } + feed.topSeries + feed.newReleasesSeries
-            else -> feed.forYouItems + feed.topMovies + feed.topSeries + feed.newReleasesMovies
+                feed.forYouItems.filter { it.type == "series" } +
+                    feed.platformTrendingSeries + feed.topSeries + feed.newReleasesSeries
+            else -> feed.forYouItems + feed.platformTrendingMovies +
+                feed.platformTrendingSeries + feed.topMovies + feed.topSeries + feed.newReleasesMovies
         }
         return pool.distinctBy { it.id }.randomOrNull()
     }
@@ -638,9 +955,12 @@ class FreeFlixStateHolder(
         backdropUrl: String?,
         episode: EpisodeVideo? = null,
         showSourcePickerOnly: Boolean = false,
-        resumeOffsetFallbackMs: Long = 0L
+        resumeOffsetFallbackMs: Long = 0L,
+        preferredBingeGroup: String? = null
     ) {
         val profile = currentProfile()
+        nextEpisodePrefetchJob?.cancel()
+        prefetchedNextEpisode = null
         scope.launch {
             val effective = _uiState.value.settings.forProfile(profile)
             val label = "${effective.preferredQuality.label} · ${effective.preferredAudioMode.label}"
@@ -659,11 +979,13 @@ class FreeFlixStateHolder(
                     fallbackPoster = posterUrl,
                     fallbackBackdrop = backdropUrl,
                     explicitEpisode = episode,
-                    resumeOffsetFallbackMs = resumeOffsetFallbackMs
+                    resumeOffsetFallbackMs = resumeOffsetFallbackMs,
+                    preferredBingeGroup = preferredBingeGroup
                 )
             }.onSuccess { target ->
                 val options = target.streams.options
                 if (options.isEmpty()) {
+                    pendingSourcePickerTarget = null
                     val queriedLabel = target.streams.queriedAddons.joinToString(", ")
                     val reason = when {
                         target.streams.queriedAddons.isEmpty() ->
@@ -680,6 +1002,7 @@ class FreeFlixStateHolder(
                         )
                     }
                 } else if (showSourcePickerOnly) {
+                    pendingSourcePickerTarget = target
                     _uiState.update {
                         it.copy(
                             resolvingPlaybackMessage = null,
@@ -687,6 +1010,7 @@ class FreeFlixStateHolder(
                         )
                     }
                 } else {
+                    pendingSourcePickerTarget = null
                     _uiState.update {
                         it.copy(
                             resolvingPlaybackMessage = null,
@@ -696,8 +1020,10 @@ class FreeFlixStateHolder(
                         )
                     }
                     startCastEnrichment(target)
+                    startSkipSegmentEnrichment(target)
                 }
             }.onFailure { err ->
+                pendingSourcePickerTarget = null
                 _uiState.update {
                     it.copy(
                         resolvingPlaybackMessage = null,
@@ -717,6 +1043,27 @@ class FreeFlixStateHolder(
         episode: EpisodeVideo?,
         chosenIndex: Int
     ) {
+        val cachedTarget = pendingSourcePickerTarget
+        pendingSourcePickerTarget = null
+        if (cachedTarget != null &&
+            cachedTarget.itemId == itemId &&
+            (episode == null || cachedTarget.videoId == episode.id) &&
+            cachedTarget.streams.options.isNotEmpty()
+        ) {
+            val safeIdx = chosenIndex.coerceIn(0, cachedTarget.streams.options.lastIndex)
+            _uiState.update {
+                it.copy(
+                    resolvingPlaybackMessage = null,
+                    playbackBannerError = null,
+                    detail = it.detail.copy(sourcePickerOptions = null),
+                    activePlayback = PlaybackSession(target = cachedTarget, initialStreamIndex = safeIdx)
+                )
+            }
+            startCastEnrichment(cachedTarget)
+            startSkipSegmentEnrichment(cachedTarget)
+            return
+        }
+
         val profile = currentProfile()
         scope.launch {
             _uiState.update {
@@ -744,6 +1091,7 @@ class FreeFlixStateHolder(
                     )
                 }
                 startCastEnrichment(target)
+                startSkipSegmentEnrichment(target)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -756,6 +1104,7 @@ class FreeFlixStateHolder(
     }
 
     fun dismissSourcePicker() {
+        pendingSourcePickerTarget = null
         _uiState.update { it.copy(detail = it.detail.copy(sourcePickerOptions = null)) }
     }
 
@@ -768,45 +1117,123 @@ class FreeFlixStateHolder(
         scope.launch {
             repository.syncPlaybackProgress(profile, target, positionMs, durationMs)
             watchNextPublisher.onPlaybackProgress(profile, target, positionMs, durationMs)
+            refreshActiveDetailProgress(profile, target.itemId)
         }
     }
 
     fun closePlayer() {
         castEnrichJob?.cancel()
+        skipSegmentJob?.cancel()
+        nextEpisodePrefetchJob?.cancel()
+        prefetchedNextEpisode = null
+        val closedItemId = _uiState.value.activePlayback?.target?.itemId
+        val profile = currentProfile()
         _uiState.update { it.copy(activePlayback = null) }
+        if (closedItemId != null) {
+            refreshActiveDetailProgress(profile, closedItemId)
+        }
         refreshHome(forceRefresh = false)
     }
 
-    fun playNextEpisode(currentTarget: ResolvedPlaybackTarget) {
-        val currentIdx = currentTarget.episodes.indexOfFirst { it.id == currentTarget.videoId }
-        val nextEpisode = if (currentIdx >= 0 && currentIdx + 1 < currentTarget.episodes.size) {
-            currentTarget.episodes[currentIdx + 1]
-        } else null
+    fun prefetchNextEpisode(currentTarget: ResolvedPlaybackTarget, preferredBingeGroup: String? = null) {
+        val profile = currentProfile()
+        val nextEpisode = WatchedStateHelper.findNextReleasedEpisode(
+            episodes = currentTarget.episodes,
+            currentVideoId = currentTarget.videoId
+        ) ?: return
 
-        if (nextEpisode != null) {
-            playSpecificEpisode(currentTarget, nextEpisode)
+        val existing = prefetchedNextEpisode
+        if (existing != null &&
+            existing.profileId == profile.id &&
+            existing.itemId == currentTarget.itemId &&
+            existing.videoId == nextEpisode.id
+        ) {
+            return
+        }
+
+        nextEpisodePrefetchJob?.cancel()
+        nextEpisodePrefetchJob = scope.launch {
+            val resolved = runCatching {
+                repository.resolveOneClickPlayback(
+                    profile = profile,
+                    itemId = currentTarget.itemId,
+                    type = currentTarget.type,
+                    fallbackTitle = currentTarget.title,
+                    fallbackPoster = currentTarget.posterUrl,
+                    fallbackBackdrop = currentTarget.backdropUrl,
+                    explicitEpisode = nextEpisode,
+                    preferredBingeGroup = preferredBingeGroup
+                )
+            }.getOrNull() ?: return@launch
+
+            if (resolved.streams.options.isNotEmpty()) {
+                prefetchedNextEpisode = PrefetchedEpisode(
+                    profileId = profile.id,
+                    itemId = currentTarget.itemId,
+                    videoId = nextEpisode.id,
+                    target = resolved
+                )
+            }
         }
     }
 
-    fun playPreviousEpisode(currentTarget: ResolvedPlaybackTarget) {
+    fun playNextEpisode(currentTarget: ResolvedPlaybackTarget, preferredBingeGroup: String? = null) {
+        val nextEpisode = WatchedStateHelper.findNextReleasedEpisode(
+            episodes = currentTarget.episodes,
+            currentVideoId = currentTarget.videoId
+        )
+        if (nextEpisode != null) {
+            playSpecificEpisode(currentTarget, nextEpisode, preferredBingeGroup)
+        }
+    }
+
+    fun playPreviousEpisode(currentTarget: ResolvedPlaybackTarget, preferredBingeGroup: String? = null) {
         val currentIdx = currentTarget.episodes.indexOfFirst { it.id == currentTarget.videoId }
         val prevEpisode = if (currentIdx > 0) {
             currentTarget.episodes[currentIdx - 1]
         } else null
 
         if (prevEpisode != null) {
-            playSpecificEpisode(currentTarget, prevEpisode)
+            playSpecificEpisode(currentTarget, prevEpisode, preferredBingeGroup)
         }
     }
 
-    fun playSpecificEpisode(currentTarget: ResolvedPlaybackTarget, episode: EpisodeVideo) {
+    fun playSpecificEpisode(
+        currentTarget: ResolvedPlaybackTarget,
+        episode: EpisodeVideo,
+        preferredBingeGroup: String? = null
+    ) {
+        val profile = currentProfile()
+        val prefetched = prefetchedNextEpisode
+        if (prefetched != null &&
+            prefetched.profileId == profile.id &&
+            prefetched.itemId == currentTarget.itemId &&
+            prefetched.videoId == episode.id &&
+            prefetched.target.streams.options.isNotEmpty()
+        ) {
+            nextEpisodePrefetchJob?.cancel()
+            prefetchedNextEpisode = null
+            _uiState.update {
+                it.copy(
+                    resolvingPlaybackMessage = null,
+                    playbackBannerError = null,
+                    detail = it.detail.copy(sourcePickerOptions = null),
+                    activePlayback = PlaybackSession(target = prefetched.target, initialStreamIndex = 0)
+                )
+            }
+            startCastEnrichment(prefetched.target)
+            startSkipSegmentEnrichment(prefetched.target)
+            return
+        }
+
         launchOneClickPlayback(
             itemId = currentTarget.itemId,
             type = currentTarget.type,
             title = currentTarget.title,
             posterUrl = currentTarget.posterUrl,
             backdropUrl = currentTarget.backdropUrl,
-            episode = episode
+            episode = episode,
+            preferredBingeGroup = preferredBingeGroup
         )
     }
 
@@ -828,6 +1255,24 @@ class FreeFlixStateHolder(
         }
     }
 
+    private fun startSkipSegmentEnrichment(target: ResolvedPlaybackTarget) {
+        skipSegmentJob?.cancel()
+        skipSegmentJob = scope.launch {
+            val segments = runCatching { repository.fetchSkipSegments(target) }.getOrNull()
+                ?: return@launch
+            if (segments.isEmpty()) return@launch
+            _uiState.update { state ->
+                val currentSession = state.activePlayback ?: return@update state
+                if (currentSession.target.videoId != target.videoId) return@update state
+                state.copy(
+                    activePlayback = currentSession.copy(
+                        target = currentSession.target.copy(skipSegments = segments)
+                    )
+                )
+            }
+        }
+    }
+
     fun setPreferredQuality(quality: PreferredQuality) {
         val profile = currentProfile()
         scope.launch { repository.updateProfileQuality(profile, quality) }
@@ -835,12 +1280,43 @@ class FreeFlixStateHolder(
 
     fun setPreferredLanguage(language: PreferredLanguage) {
         val profile = currentProfile()
-        scope.launch { repository.updateProfileLanguage(profile, language) }
+        scope.launch {
+            repository.updateProfileLanguage(profile, language)
+            _uiState.update { it.copy(discover = DiscoverUiState(), search = SearchUiState()) }
+            refreshHome(forceRefresh = false)
+        }
     }
 
     fun setPreferredAudioMode(mode: PreferredAudioMode) {
         val profile = currentProfile()
-        scope.launch { repository.updateProfileAudioMode(profile, mode) }
+        scope.launch {
+            repository.updateProfileAudioMode(profile, mode)
+            _uiState.update { it.copy(discover = DiscoverUiState(), search = SearchUiState()) }
+            refreshHome(forceRefresh = false)
+        }
+    }
+
+    fun setHideUnavailableContent(enabled: Boolean) {
+        val profile = currentProfile()
+        scope.launch {
+            repository.updateProfileHideUnavailable(profile, enabled)
+            _uiState.update { it.copy(discover = DiscoverUiState(), search = SearchUiState()) }
+            refreshHome(forceRefresh = false)
+        }
+    }
+
+    fun setKidsHideUnavailableContent(enabled: Boolean) {
+        scope.launch {
+            repository.updateProfileHideUnavailable(DefaultProfiles.KIDS, enabled)
+        }
+    }
+
+    fun clearAvailabilityCache() {
+        scope.launch {
+            repository.clearAvailabilityCache()
+            _uiState.update { it.copy(discover = DiscoverUiState(), search = SearchUiState()) }
+            refreshHome(forceRefresh = false)
+        }
     }
 
     fun setAutoSubtitlesFrench(enabled: Boolean) {
@@ -852,9 +1328,180 @@ class FreeFlixStateHolder(
         scope.launch { repository.updateTrailerAutoplayMode(mode) }
     }
 
+    fun setSubtitleStyle(style: SubtitleStyleConfig) {
+        val profile = currentProfile()
+        scope.launch { repository.updateProfileSubtitleStyle(profile, style) }
+    }
+
+    fun setDolbyVisionPolicy(policy: DolbyVisionPolicy) {
+        scope.launch { repository.updateDolbyVisionPolicy(policy) }
+    }
+
+    fun setAutoFrameRateMode(mode: AutoFrameRateMode) {
+        scope.launch { repository.updateAutoFrameRateMode(mode) }
+    }
+
+    fun setNightModeEnabled(enabled: Boolean) {
+        scope.launch { repository.updateNightModeEnabled(enabled) }
+    }
+
+    fun updateSeriesTrackPreference(
+        seriesId: String,
+        transform: (SeriesTrackPreference) -> SeriesTrackPreference
+    ) {
+        val profile = currentProfile()
+        scope.launch { repository.updateSeriesTrackPreference(profile, seriesId, transform) }
+    }
+
+    fun setUpdateSourceUrl(url: String) {
+        val clean = url.trim()
+        scope.launch {
+            repository.updateUpdateSourceUrl(clean)
+            _uiState.update { it.copy(updateState = AppUpdateState.Idle) }
+            if (clean.isNotEmpty()) {
+                checkForUpdates(silent = false)
+            }
+        }
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        val checker = updateChecker ?: return
+        val source = _uiState.value.settings.updateSourceUrl.trim()
+        if (source.isEmpty()) {
+            if (!silent) {
+                _uiState.update {
+                    it.copy(
+                        updateState = AppUpdateState.Error(
+                            "Configurez d'abord un dépôt GitHub (ex. user/velvet) ou une URL update.json."
+                        )
+                    )
+                }
+            }
+            return
+        }
+        updateJob?.cancel()
+        updateJob = scope.launch {
+            if (!silent) {
+                _uiState.update { it.copy(updateState = AppUpdateState.Checking) }
+            }
+            val res = checker.checkForUpdate(
+                source = source,
+                currentVersionName = appUpdater.currentVersionName,
+                currentVersionCode = appUpdater.currentVersionCode
+            )
+            res.onSuccess { info ->
+                if (info != null) {
+                    _uiState.update { it.copy(updateState = AppUpdateState.Available(info)) }
+                } else if (!silent) {
+                    _uiState.update { it.copy(updateState = AppUpdateState.UpToDate) }
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _uiState.update {
+                        it.copy(
+                            updateState = AppUpdateState.Error(
+                                err.message ?: "Impossible de vérifier les mises à jour"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun installAvailableUpdate() {
+        val info = when (val cur = _uiState.value.updateState) {
+            is AppUpdateState.Available -> cur.info
+            is AppUpdateState.ReadyToInstall -> cur.info
+            else -> return
+        }
+        updateJob?.cancel()
+        updateJob = scope.launch {
+            _uiState.update { it.copy(updateState = AppUpdateState.Downloading(info, 0)) }
+            val result = appUpdater.installUpdate(info) { pct ->
+                _uiState.update { state ->
+                    if (state.updateState is AppUpdateState.Downloading) {
+                        state.copy(updateState = AppUpdateState.Downloading(info, pct))
+                    } else state
+                }
+            }
+            result.onSuccess { msg ->
+                _uiState.update { it.copy(updateState = AppUpdateState.ReadyToInstall(info, msg)) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateState = AppUpdateState.Error(
+                            err.message ?: "Échec du téléchargement de la mise à jour"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun importNetflixCsv(csvContent: String) {
+        val profile = currentProfile()
+        csvImportJob?.cancel()
+        csvImportJob = scope.launch {
+            _uiState.update {
+                it.copy(
+                    csvImportState = CsvImportState.Running(
+                        io.freeflix.tv.data.domain.CsvImportProgress(0, 1, "Analyse du fichier CSV…")
+                    )
+                )
+            }
+            runCatching {
+                repository.importNetflixCsv(profile, csvContent) { progress ->
+                    if (currentProfile().id == profile.id) {
+                        _uiState.update { it.copy(csvImportState = CsvImportState.Running(progress)) }
+                    }
+                }
+            }.onSuccess { summary ->
+                if (currentProfile().id == profile.id) {
+                    _uiState.update { it.copy(csvImportState = CsvImportState.Completed(summary)) }
+                    refreshHome(forceRefresh = false)
+                }
+            }.onFailure { err ->
+                if (currentProfile().id == profile.id) {
+                    _uiState.update {
+                        it.copy(
+                            csvImportState = CsvImportState.Error(
+                                err.message ?: "Impossible d'importer l'historique CSV"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun reportCsvPickerError(message: String) {
+        _uiState.update { it.copy(csvImportState = CsvImportState.Error(message)) }
+    }
+
+    fun resetCsvImportState() {
+        _uiState.update { it.copy(csvImportState = CsvImportState.Idle) }
+    }
+
+    private fun cancelProfileJobs() {
+        castEnrichJob?.cancel()
+        skipSegmentJob?.cancel()
+        nextEpisodePrefetchJob?.cancel()
+        prefetchedNextEpisode = null
+        pendingSourcePickerTarget = null
+        homeJob?.cancel()
+        discoverJob?.cancel()
+        genreJob?.cancel()
+        platformJob?.cancel()
+        searchJob?.cancel()
+        similarJob?.cancel()
+        csvImportJob?.cancel()
+    }
+
     fun dispose() {
         stopLinkPolling()
-        castEnrichJob?.cancel()
+        updateJob?.cancel()
+        cancelProfileJobs()
         scope.cancel()
     }
 }

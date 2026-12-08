@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +40,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,13 +55,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.freeflix.tv.data.api.SkipSegment
+import io.freeflix.tv.data.api.SkipSegmentClient
+import io.freeflix.tv.data.api.SkipSegmentType
+import io.freeflix.tv.data.domain.WatchedStateHelper
 import io.freeflix.tv.data.model.EpisodeVideo
+import io.freeflix.tv.data.model.SeriesTrackPreference
 import io.freeflix.tv.data.prefs.PreferredAudioMode
+import io.freeflix.tv.data.prefs.PreferredLanguage
+import io.freeflix.tv.data.prefs.SubtitleStyleConfig
 import io.freeflix.tv.data.prefs.UserSettings
 import io.freeflix.tv.data.repository.ResolvedPlaybackTarget
 import io.freeflix.tv.player.DesktopLaunchRequest
 import io.freeflix.tv.player.DesktopMediaLauncher
 import io.freeflix.tv.player.MpvIpcClient
+import io.freeflix.tv.ui.LocalDesktopBackDispatcher
 import io.freeflix.tv.ui.PlaybackSession
 import io.freeflix.tv.ui.components.BadgePill
 import io.freeflix.tv.ui.components.FreeFlixButton
@@ -73,12 +81,65 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.awt.Desktop
+import java.awt.FileDialog
+import java.awt.Frame
 import java.io.File
 import java.net.URI
 
 @Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
-    // Desktop Esc key is handled at window/root level in Main.kt
+    val dispatcher = LocalDesktopBackDispatcher.current ?: return
+    val currentOnBack by rememberUpdatedState(onBack)
+    DisposableEffect(dispatcher, enabled) {
+        if (!enabled) {
+            onDispose { }
+        } else {
+            val callback: () -> Unit = { currentOnBack() }
+            dispatcher.push(callback)
+            onDispose { dispatcher.remove(callback) }
+        }
+    }
+}
+
+@Composable
+actual fun rememberCsvFilePicker(
+    onFileLoaded: (String) -> Unit,
+    onError: (String) -> Unit
+): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val currentOnLoaded by rememberUpdatedState(onFileLoaded)
+    val currentOnError by rememberUpdatedState(onError)
+
+    return remember {
+        {
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val dialog = FileDialog(
+                            null as Frame?,
+                            "Importer l'historique Netflix (CSV)",
+                            FileDialog.LOAD
+                        ).apply {
+                            setFilenameFilter { _, name ->
+                                name.endsWith(".csv", ignoreCase = true)
+                            }
+                            isVisible = true
+                        }
+                        val dir = dialog.directory
+                        val file = dialog.file
+                        if (dir == null || file == null) null
+                        else File(dir, file).readText(Charsets.UTF_8)
+                    }
+                }.onSuccess { content ->
+                    if (content != null) {
+                        currentOnLoaded(content)
+                    }
+                }.onFailure { err ->
+                    currentOnError(err.message ?: "Impossible de lire le fichier CSV.")
+                }
+            }
+        }
+    }
 }
 
 private enum class DesktopPlayerModal {
@@ -94,10 +155,16 @@ actual fun FreeFlixPlayerScreen(
     settings: UserSettings,
     okHttpClient: OkHttpClient,
     isCompact: Boolean,
+    watchedVideoIds: Set<String>,
+    seriesTrackPref: SeriesTrackPreference?,
     onSyncProgress: (ResolvedPlaybackTarget, Long, Long) -> Unit,
-    onPlayPreviousEpisode: (ResolvedPlaybackTarget) -> Unit,
-    onPlayNextEpisode: (ResolvedPlaybackTarget) -> Unit,
-    onPlayEpisode: (ResolvedPlaybackTarget, EpisodeVideo) -> Unit,
+    onPlayPreviousEpisode: (ResolvedPlaybackTarget, String?) -> Unit,
+    onPlayNextEpisode: (ResolvedPlaybackTarget, String?) -> Unit,
+    onPlayEpisode: (ResolvedPlaybackTarget, EpisodeVideo, String?) -> Unit,
+    onPrefetchNextEpisode: (ResolvedPlaybackTarget, String?) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit,
+    onUpdateSeriesTrackPref: (String, (SeriesTrackPreference) -> SeriesTrackPreference) -> Unit,
+    onToggleNightMode: () -> Unit,
     onClose: () -> Unit
 ) {
     val target = session.target
@@ -115,11 +182,14 @@ actual fun FreeFlixPlayerScreen(
         mutableIntStateOf(session.initialStreamIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0)))
     }
     var selectedSubtitleIdx by remember(target.videoId) {
-        val defaultIdx = if (shouldAutoSubTarget) {
-            target.subtitles
+        val disabledBySeries = target.type == "series" && seriesTrackPref?.subtitlesDisabled == true
+        val defaultIdx = when {
+            disabledBySeries -> 0
+            shouldAutoSubTarget -> target.subtitles
                 .indexOfFirst { it.isPreferred || targetLang.matchesCode(it.langCode) }
                 .let { if (it >= 0) it + 1 else 0 }
-        } else 0
+            else -> 0
+        }
         mutableIntStateOf(defaultIdx)
     }
     var launchNonce by remember { mutableIntStateOf(0) }
@@ -133,20 +203,40 @@ actual fun FreeFlixPlayerScreen(
     var isPaused by remember { mutableStateOf(false) }
     var positionMs by remember(target.videoId) { mutableLongStateOf(target.resumeOffsetMs) }
     var durationMs by remember(target.videoId) { mutableLongStateOf(0L) }
+    var subtitleOffsetMs by remember(target.videoId) {
+        mutableLongStateOf(if (target.type == "series") seriesTrackPref?.subtitleOffsetMs ?: 0L else 0L)
+    }
+    var dismissedSegments by remember(target.videoId) { mutableStateOf<Set<SkipSegment>>(emptySet()) }
+    var hasPrefetchedNext by remember(target.videoId) { mutableStateOf(false) }
+    var autoNextCancelled by remember(target.videoId) { mutableStateOf(false) }
+    var countdownSeconds by remember(target.videoId) { mutableStateOf<Int?>(null) }
 
     val currentOption = options.getOrNull(activeStreamIndex)
+    val currentBingeGroup = currentOption?.stream?.behaviorHints?.bingeGroup
+    val nextReleasedEpisode = remember(target.episodes, target.videoId) {
+        WatchedStateHelper.findNextReleasedEpisode(target.episodes, target.videoId)
+    }
     val currentEpisodeIndex = remember(target.episodes, target.videoId) {
         target.episodes.indexOfFirst { it.id == target.videoId }
     }
     val hasEpisodes = target.episodes.isNotEmpty()
     val hasPreviousEpisode = currentEpisodeIndex > 0
-    val hasNextEpisode = currentEpisodeIndex >= 0 && currentEpisodeIndex + 1 < target.episodes.size
+    val hasNextEpisode = nextReleasedEpisode != null
 
     fun stopCurrentProcess() {
         runCatching { ipcClient?.quit() }
         runCatching { activeProcess?.destroy() }
         activeProcess = null
         ipcClient = null
+    }
+
+    PlatformBackHandler {
+        if (activeModal != DesktopPlayerModal.NONE) {
+            activeModal = DesktopPlayerModal.NONE
+        } else {
+            stopCurrentProcess()
+            onClose()
+        }
     }
 
     LaunchedEffect(target.videoId, activeStreamIndex, selectedSubtitleIdx, launchNonce) {
@@ -174,6 +264,20 @@ actual fun FreeFlixPlayerScreen(
             }.absolutePath
         } else null
 
+        val seriesAudioPref = if (target.type == "series") {
+            seriesTrackPref?.audioLanguage?.trim()?.takeIf { it.isNotEmpty() }
+        } else null
+        val preferredAudioArg = when {
+            seriesAudioPref != null -> "$seriesAudioPref,${targetLang.mpvLangList},eng"
+            preferTargetAudio -> "${targetLang.mpvLangList},eng"
+            else -> "eng,en,${targetLang.mpvLangList}"
+        }
+        val preferredSubArg = when {
+            target.type == "series" && seriesTrackPref?.subtitlesDisabled == true -> null
+            shouldAutoSubTarget -> targetLang.mpvLangList
+            else -> null
+        }
+
         val cmd = DesktopMediaLauncher.buildCommand(
             player = detectedPlayer,
             request = DesktopLaunchRequest(
@@ -182,9 +286,11 @@ actual fun FreeFlixPlayerScreen(
                 headers = option.stream.behaviorHints?.proxyHeaders?.request.orEmpty(),
                 subtitlePath = localSubPath,
                 startSeconds = (positionMs / 1000L).coerceAtLeast(0L),
-                preferredAudioLang = if (preferTargetAudio) "${targetLang.mpvLangList},eng" else "eng,en,${targetLang.mpvLangList}",
-                preferredSubLang = if (shouldAutoSubTarget) targetLang.mpvLangList else null,
-                ipcSocketPath = socketPath
+                preferredAudioLang = preferredAudioArg,
+                preferredSubLang = preferredSubArg,
+                ipcSocketPath = socketPath,
+                subtitleStyle = settings.subtitleStyle,
+                initialSubtitleDelaySeconds = subtitleOffsetMs / 1000.0
             )
         )
 
@@ -225,6 +331,14 @@ actual fun FreeFlixPlayerScreen(
             if (tick % 15 == 0 && positionMs > 10_000L) {
                 onSyncProgress(target, positionMs, durationMs)
             }
+            if (!hasPrefetchedNext &&
+                nextReleasedEpisode != null &&
+                durationMs > 90_000L &&
+                (durationMs - positionMs) in 1L..90_000L
+            ) {
+                hasPrefetchedNext = true
+                onPrefetchNextEpisode(target, currentBingeGroup)
+            }
         }
         if (!proc.isAlive) {
             statusMessage = "Fenêtre ${detectedPlayer?.kind?.displayName ?: "lecteur"} fermée."
@@ -232,6 +346,28 @@ actual fun FreeFlixPlayerScreen(
                 onSyncProgress(target, positionMs, durationMs)
             }
         }
+    }
+
+    val shouldRunCountdown = ipcClient != null &&
+        nextReleasedEpisode != null &&
+        !autoNextCancelled &&
+        activeModal == DesktopPlayerModal.NONE &&
+        durationMs > 60_000L &&
+        (durationMs - positionMs) <= 15_000L
+
+    LaunchedEffect(shouldRunCountdown, target.videoId) {
+        if (!shouldRunCountdown) {
+            countdownSeconds = null
+            return@LaunchedEffect
+        }
+        for (sec in 10 downTo 1) {
+            countdownSeconds = sec
+            delay(1_000L)
+        }
+        countdownSeconds = 0
+        onSyncProgress(target, durationMs, durationMs)
+        stopCurrentProcess()
+        onPlayNextEpisode(target, currentBingeGroup)
     }
 
     DisposableEffect(Unit) {
@@ -243,7 +379,6 @@ actual fun FreeFlixPlayerScreen(
         }
     }
 
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val showCastOnPause = (isPaused || ipcClient == null) &&
         (target.cast.isNotEmpty() || target.directors.isNotEmpty())
 
@@ -396,29 +531,20 @@ actual fun FreeFlixPlayerScreen(
                 }
 
                 if (ipcClient != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color.White.copy(alpha = 0.25f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress)
-                                    .fillMaxHeight()
-                                    .background(FreeFlixColors.NetflixRed)
-                            )
+                    PlayerTimelineBar(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        isCompact = isCompact,
+                        onSeekTo = { targetMs ->
+                            positionMs = targetMs
+                            scope.launch(Dispatchers.IO) {
+                                ipcClient?.seekToSeconds(targetMs / 1000.0)
+                            }
+                        },
+                        onTogglePlayPause = {
+                            scope.launch(Dispatchers.IO) { ipcClient?.togglePause() }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(formatTime(positionMs), color = FreeFlixColors.TextSecondary, fontSize = 13.sp)
-                            Text(formatTime(durationMs), color = FreeFlixColors.TextSecondary, fontSize = 13.sp)
-                        }
-                    }
+                    )
                 }
 
                 Row(
@@ -430,7 +556,7 @@ actual fun FreeFlixPlayerScreen(
                         if (hasPreviousEpisode) {
                             FreeFlixButton(onClick = {
                                 stopCurrentProcess()
-                                onPlayPreviousEpisode(target)
+                                onPlayPreviousEpisode(target, currentBingeGroup)
                             }) {
                                 Icon(Icons.Rounded.SkipPrevious, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -470,7 +596,7 @@ actual fun FreeFlixPlayerScreen(
                             NextEpisodeButton(
                                 onClick = {
                                     stopCurrentProcess()
-                                    onPlayNextEpisode(target)
+                                    onPlayNextEpisode(target, currentBingeGroup)
                                 },
                                 compact = true
                             )
@@ -486,7 +612,7 @@ actual fun FreeFlixPlayerScreen(
                             }
                         }
 
-                        if (target.subtitles.isNotEmpty()) {
+                        if (target.subtitles.isNotEmpty() || ipcClient != null) {
                             FreeFlixButton(onClick = { activeModal = DesktopPlayerModal.SUBTITLES }) {
                                 Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -500,6 +626,67 @@ actual fun FreeFlixPlayerScreen(
                             Text("Sources", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+            }
+        }
+
+        val activeSkipSegment = if (ipcClient != null && activeModal == DesktopPlayerModal.NONE && !shouldRunCountdown) {
+            SkipSegmentClient.activeSegmentAt(target.skipSegments, positionMs, durationMs, dismissedSegments)
+        } else null
+
+        if (activeSkipSegment != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 42.dp, bottom = 96.dp)
+            ) {
+                SkipSegmentPill(
+                    segment = activeSkipSegment,
+                    onSkip = {
+                        dismissedSegments = dismissedSegments + activeSkipSegment
+                        val end = activeSkipSegment.endMs
+                        if (end != null) {
+                            positionMs = end
+                            scope.launch(Dispatchers.IO) {
+                                ipcClient?.seekToSeconds(end / 1000.0)
+                            }
+                        } else if (activeSkipSegment.type == SkipSegmentType.CREDITS && nextReleasedEpisode != null) {
+                            onSyncProgress(target, durationMs, durationMs)
+                            stopCurrentProcess()
+                            onPlayNextEpisode(target, currentBingeGroup)
+                        } else if (durationMs > 0L) {
+                            val targetPos = (durationMs - 1_000L).coerceAtLeast(0L)
+                            positionMs = targetPos
+                            scope.launch(Dispatchers.IO) {
+                                ipcClient?.seekToSeconds(targetPos / 1000.0)
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        if (shouldRunCountdown) {
+            nextReleasedEpisode?.let { nextEp ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 42.dp, bottom = 96.dp)
+                ) {
+                    NextEpisodeCountdownCard(
+                        nextEpisode = nextEp,
+                        countdownSeconds = countdownSeconds,
+                        isCompact = false,
+                        onPlayNow = {
+                            onSyncProgress(target, durationMs, durationMs)
+                            stopCurrentProcess()
+                            onPlayNextEpisode(target, currentBingeGroup)
+                        },
+                        onCancel = {
+                            autoNextCancelled = true
+                            countdownSeconds = null
+                        }
+                    )
                 }
             }
         }
@@ -518,16 +705,49 @@ actual fun FreeFlixPlayerScreen(
             }
 
             DesktopPlayerModal.SUBTITLES -> {
-                val labels = listOf("Désactivés") + target.subtitles.take(20).map {
-                    "${it.displayLabel} (${it.addonName})"
+                val trackItems = target.subtitles.take(20).map {
+                    SubtitleTrackItem(
+                        label = "${it.displayLabel} · ${it.addonName}",
+                        badge = "EXTERNE",
+                        isEmbedded = false
+                    )
                 }
-                TrackModal(
-                    title = "Sous-titres Stremio",
-                    items = labels,
-                    selectedIndex = selectedSubtitleIdx.coerceIn(0, labels.lastIndex),
-                    onSelect = { idx ->
+                SubtitleSettingsOverlay(
+                    tracks = trackItems,
+                    selectedIndex = selectedSubtitleIdx.coerceIn(0, trackItems.size),
+                    offsetMs = subtitleOffsetMs,
+                    styleConfig = settings.subtitleStyle,
+                    isCompact = false,
+                    supportsLiveDelay = ipcClient != null,
+                    onSelectTrack = { idx ->
                         selectedSubtitleIdx = idx
+                        if (target.type == "series") {
+                            onUpdateSeriesTrackPref(target.itemId) {
+                                it.copy(subtitlesDisabled = (idx == 0))
+                            }
+                        }
                         activeModal = DesktopPlayerModal.NONE
+                    },
+                    onAdjustOffsetMs = { nextMs ->
+                        val clamped = nextMs.coerceIn(-30_000L, 30_000L)
+                        subtitleOffsetMs = clamped
+                        if (target.type == "series") {
+                            onUpdateSeriesTrackPref(target.itemId) { it.copy(subtitleOffsetMs = clamped) }
+                        }
+                        scope.launch(Dispatchers.IO) {
+                            ipcClient?.setSubtitleDelaySeconds(clamped / 1000.0)
+                        }
+                    },
+                    onUpdateStyle = { style ->
+                        onUpdateSubtitleStyle(style)
+                        scope.launch(Dispatchers.IO) {
+                            ipcClient?.setSubtitleStyle(style)
+                        }
+                    },
+                    onReplayVideo10s = ipcClient?.let { client ->
+                        {
+                            scope.launch(Dispatchers.IO) { client.seekBySeconds(-10) }
+                        }
                     },
                     onDismiss = { activeModal = DesktopPlayerModal.NONE }
                 )
@@ -538,10 +758,11 @@ actual fun FreeFlixPlayerScreen(
                     episodes = target.episodes,
                     currentVideoId = target.videoId,
                     currentSeason = target.season,
+                    watchedVideoIds = watchedVideoIds,
                     onSelectEpisode = { episode ->
                         activeModal = DesktopPlayerModal.NONE
                         stopCurrentProcess()
-                        onPlayEpisode(target, episode)
+                        onPlayEpisode(target, episode, currentBingeGroup)
                     },
                     onDismiss = { activeModal = DesktopPlayerModal.NONE }
                 )

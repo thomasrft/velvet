@@ -4,6 +4,8 @@
 }
 -keep,includedescriptorclasses class io.freeflix.tv.data.model.** { *; }
 -keep,includedescriptorclasses class io.freeflix.tv.data.prefs.** { *; }
+-keep,includedescriptorclasses class io.freeflix.tv.data.api.** { *; }
+-keep,includedescriptorclasses class io.freeflix.tv.data.domain.** { *; }
 -keepclassmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
 }

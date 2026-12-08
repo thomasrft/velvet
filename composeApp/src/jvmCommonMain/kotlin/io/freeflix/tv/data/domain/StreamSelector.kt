@@ -62,12 +62,20 @@ object StreamSelector {
     )
 
     private val sizeRegex = Regex("""(\d+(?:[.,]\d+)?)\s*(gb|gib|mb|mib)""", RegexOption.IGNORE_CASE)
+    private val dvRegex = Regex("""(?<![a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
+    private val hdr10Regex = Regex("""(?<![a-z0-9])hdr10\+?(?![a-z0-9])""", RegexOption.IGNORE_CASE)
+
+    fun isDolbyVisionStream(rawText: String): Boolean = dvRegex.containsMatchIn(rawText)
+
+    fun hasHdr10Fallback(rawText: String): Boolean = hdr10Regex.containsMatchIn(rawText)
 
     fun rankStreams(
         rawGroups: List<RawAddonStreams>,
         preferredQuality: PreferredQuality,
         preferredAudioMode: PreferredAudioMode,
-        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH,
+        preferredBingeGroup: String? = null,
+        avoidDolbyVision: Boolean = false
     ): StreamFetchResult {
         var skippedP2p = 0
         val options = mutableListOf<StreamOption>()
@@ -81,7 +89,15 @@ object StreamSelector {
                 if (stream.behaviorHints?.notWebReady == true && stream.url.isNullOrBlank()) {
                     continue
                 }
-                options += scoreStream(stream, group.addonName, preferredQuality, preferredAudioMode, preferredLanguage)
+                options += scoreStream(
+                    stream = stream,
+                    addonName = group.addonName,
+                    preferredQuality = preferredQuality,
+                    preferredAudioMode = preferredAudioMode,
+                    preferredLanguage = preferredLanguage,
+                    preferredBingeGroup = preferredBingeGroup,
+                    avoidDolbyVision = avoidDolbyVision
+                )
             }
         }
 
@@ -105,7 +121,9 @@ object StreamSelector {
         addonName: String,
         preferredQuality: PreferredQuality,
         preferredAudioMode: PreferredAudioMode,
-        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH,
+        preferredBingeGroup: String? = null,
+        avoidDolbyVision: Boolean = false
     ): StreamOption {
         val rawCombined = listOfNotNull(
             stream.name,
@@ -122,10 +140,16 @@ object StreamSelector {
         if (isCached) score += 120
         if (isUncached) score -= 220
 
-        if (badQualityRegex.containsMatchIn(rawCombined) ||
+        val isBadQuality = badQualityRegex.containsMatchIn(rawCombined) ||
             (telesyncRegex.containsMatchIn(rawCombined) && !rawCombined.trimEnd().endsWith(".ts", ignoreCase = true))
-        ) {
+        if (isBadQuality) {
             score -= 500
+        }
+
+        val targetBinge = preferredBingeGroup?.trim()?.takeIf { it.isNotEmpty() }
+        val streamBinge = stream.behaviorHints?.bingeGroup?.trim()?.takeIf { it.isNotEmpty() }
+        if (targetBinge != null && !isUncached && !isBadQuality && streamBinge == targetBinge) {
+            score += 85
         }
 
         val is4k = text.contains("2160p") || text.contains("4k") || text.contains("uhd")
@@ -275,7 +299,11 @@ object StreamSelector {
         ) {
             score += 15
         }
-        if (text.contains("hdr") || text.contains("dolby vision") || text.contains(" dv ")) {
+        val isDv = isDolbyVisionStream(rawCombined)
+        val isHdr = text.contains("hdr")
+        if (isDv && avoidDolbyVision) {
+            score += if (hasHdr10Fallback(rawCombined)) -65 else -180
+        } else if (isHdr || isDv) {
             score += 10
         }
 

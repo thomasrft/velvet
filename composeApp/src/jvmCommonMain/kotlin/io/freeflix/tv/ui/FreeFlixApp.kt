@@ -15,9 +15,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,7 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.freeflix.tv.data.prefs.TrailerAutoplayMode
+import io.freeflix.tv.data.api.AppUpdateState
+import io.freeflix.tv.data.model.DefaultProfiles
+import io.freeflix.tv.data.model.MetaPreview
 import io.freeflix.tv.ui.components.BottomNavBar
 import io.freeflix.tv.ui.components.FreeFlixButton
 import io.freeflix.tv.ui.components.LoadingOverlay
@@ -46,6 +50,7 @@ import io.freeflix.tv.ui.screens.SearchScreen
 import io.freeflix.tv.ui.screens.SettingsScreen
 import io.freeflix.tv.ui.theme.FreeFlixColors
 import io.freeflix.tv.ui.theme.FreeFlixTheme
+import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 
 private enum class AppRoute {
@@ -61,8 +66,10 @@ fun FreeFlixApp(
     val state by stateHolder.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(TopTab.HOME) }
     var currentRoute by remember { mutableStateOf(AppRoute.MAIN_TABS) }
+    var detailBackStack by remember { mutableStateOf<List<MetaPreview>>(emptyList()) }
     var showExitKidsPinModal by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
+    var exitConfirmPending by remember { mutableStateOf(false) }
 
     val activeProfile = state.activeProfile
     val visibleTabs = remember(activeProfile?.isKids) {
@@ -76,6 +83,33 @@ fun FreeFlixApp(
     LaunchedEffect(activeProfile?.id) {
         if (activeProfile?.isKids == true && selectedTab == TopTab.SETTINGS) {
             selectedTab = TopTab.HOME
+        }
+        detailBackStack = emptyList()
+        exitConfirmPending = false
+    }
+
+    LaunchedEffect(exitConfirmPending) {
+        if (exitConfirmPending) {
+            delay(2_200L)
+            exitConfirmPending = false
+        }
+    }
+
+    fun openDetailFromRoot(preview: MetaPreview) {
+        detailBackStack = emptyList()
+        stateHolder.openDetail(preview.type, preview.id, preview)
+        currentRoute = AppRoute.DETAIL
+    }
+
+    fun handleDetailBack() {
+        if (state.detail.sourcePickerOptions != null) {
+            stateHolder.dismissSourcePicker()
+        } else if (detailBackStack.isNotEmpty()) {
+            val previous = detailBackStack.last()
+            detailBackStack = detailBackStack.dropLast(1)
+            stateHolder.openDetail(previous.type, previous.id, previous)
+        } else {
+            currentRoute = AppRoute.MAIN_TABS
         }
     }
 
@@ -126,41 +160,68 @@ fun FreeFlixApp(
 
                 state.activePlayback != null -> {
                     val session = state.activePlayback!!
+                    val effectiveProfile = remember(state.settings, activeProfile.id) {
+                        state.settings.forProfile(activeProfile)
+                    }
+                    val watchedForPlayback = remember(
+                        session.target.itemId,
+                        effectiveProfile.watchedVideos,
+                        state.detail.watchedVideoIds
+                    ) {
+                        val stored = effectiveProfile
+                            .watchedVideos[session.target.itemId]
+                            .orEmpty()
+                            .toSet()
+                        if (state.detail.detail?.id == session.target.itemId) {
+                            stored + state.detail.watchedVideoIds
+                        } else stored
+                    }
+                    val seriesTrackPref = if (session.target.type == "series") {
+                        effectiveProfile.seriesTrackPrefs[session.target.itemId]
+                    } else null
                     FreeFlixPlayerScreen(
                         session = session,
                         settings = state.settings.effectiveUserSettingsFor(activeProfile),
                         okHttpClient = okHttpClient,
                         isCompact = isCompact,
+                        watchedVideoIds = watchedForPlayback,
+                        seriesTrackPref = seriesTrackPref,
                         onSyncProgress = { target, pos, dur ->
                             stateHolder.syncProgress(target, pos, dur)
                         },
-                        onPlayPreviousEpisode = { target ->
-                            stateHolder.playPreviousEpisode(target)
+                        onPlayPreviousEpisode = { target, bingeGroup ->
+                            stateHolder.playPreviousEpisode(target, bingeGroup)
                         },
-                        onPlayNextEpisode = { target ->
-                            stateHolder.playNextEpisode(target)
+                        onPlayNextEpisode = { target, bingeGroup ->
+                            stateHolder.playNextEpisode(target, bingeGroup)
                         },
-                        onPlayEpisode = { target, episode ->
-                            stateHolder.playSpecificEpisode(target, episode)
+                        onPlayEpisode = { target, episode, bingeGroup ->
+                            stateHolder.playSpecificEpisode(target, episode, bingeGroup)
+                        },
+                        onPrefetchNextEpisode = { target, bingeGroup ->
+                            stateHolder.prefetchNextEpisode(target, bingeGroup)
+                        },
+                        onUpdateSubtitleStyle = { style ->
+                            stateHolder.setSubtitleStyle(style)
+                        },
+                        onUpdateSeriesTrackPref = { seriesId, transform ->
+                            stateHolder.updateSeriesTrackPreference(seriesId, transform)
+                        },
+                        onToggleNightMode = {
+                            stateHolder.setNightModeEnabled(!state.settings.nightModeEnabled)
                         },
                         onClose = { stateHolder.closePlayer() }
                     )
                 }
 
                 currentRoute == AppRoute.DETAIL -> {
-                    PlatformBackHandler {
-                        stateHolder.dismissSourcePicker()
-                        currentRoute = AppRoute.MAIN_TABS
-                    }
+                    PlatformBackHandler { handleDetailBack() }
                     DetailScreen(
                         state = state.detail,
                         isCompact = isCompact,
                         isPlaybackBusy = isPlaybackBusy,
                         trailerAutoplayMode = state.settings.trailerAutoplayMode,
-                        onBack = {
-                            stateHolder.dismissSourcePicker()
-                            currentRoute = AppRoute.MAIN_TABS
-                        },
+                        onBack = { handleDetailBack() },
                         onPlayOneClick = { detail, episode ->
                             stateHolder.launchOneClickPlayback(
                                 itemId = detail.id,
@@ -195,28 +256,93 @@ fun FreeFlixApp(
                         },
                         onDismissSourcePicker = { stateHolder.dismissSourcePicker() },
                         onToggleMyList = { detail -> stateHolder.toggleMyList(detail) },
+                        onToggleWatched = { detail, episode ->
+                            stateHolder.toggleDetailWatched(detail, episode)
+                        },
+                        onRemoveFromContinueWatching = { detail ->
+                            stateHolder.removeFromContinueWatching(detail)
+                        },
                         onOpenSimilar = { preview ->
+                            state.detail.detail?.toPreview()?.let { current ->
+                                detailBackStack = detailBackStack + current
+                            }
                             stateHolder.openDetail(preview.type, preview.id, preview)
                         }
                     )
                 }
 
                 else -> {
-                    if (selectedTab != TopTab.HOME) {
-                        PlatformBackHandler { selectedTab = TopTab.HOME }
-                    }
-
                     val isPinLocked = activeProfile.isKids && state.settings.parentalPinEnabled
                     val topNavFocusRequester = remember { FocusRequester() }
                     val homeContentFocusRequester = remember { FocusRequester() }
+                    val discoverContentFocusRequester = remember { FocusRequester() }
+                    val searchContentFocusRequester = remember { FocusRequester() }
+                    val myListContentFocusRequester = remember { FocusRequester() }
+                    val settingsContentFocusRequester = remember { FocusRequester() }
+
                     var homeIsAtTop by remember { mutableStateOf(true) }
+                    var myListIsAtTop by remember { mutableStateOf(true) }
+                    var settingsIsAtTop by remember { mutableStateOf(true) }
+                    var homeScrollToTopTrigger by remember { mutableIntStateOf(0) }
                     var topNavHasFocus by remember { mutableStateOf(false) }
+                    var topNavFocusOverride by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(selectedTab) {
+                        exitConfirmPending = false
+                        topNavFocusOverride = false
+                    }
+
+                    val currentTabAtTop = when (selectedTab) {
+                        TopTab.HOME -> homeIsAtTop
+                        TopTab.MY_LIST -> myListIsAtTop
+                        TopTab.SETTINGS -> settingsIsAtTop
+                        else -> true
+                    }
+                    val topNavCanFocus = topNavHasFocus || topNavFocusOverride || currentTabAtTop
+
+                    LaunchedEffect(topNavFocusOverride) {
+                        if (topNavFocusOverride) {
+                            withFrameNanos {}
+                            runCatching { topNavFocusRequester.requestFocus() }
+                            topNavFocusOverride = false
+                        }
+                    }
+
+                    fun requestTopNavFocus(): Boolean {
+                        if (topNavCanFocus && runCatching { topNavFocusRequester.requestFocus() }.isSuccess) {
+                            return true
+                        }
+                        topNavFocusOverride = true
+                        return true
+                    }
+
+                    val backAction = resolveMainTabBackAction(
+                        selectedTab = selectedTab,
+                        isCompact = isCompact,
+                        topNavHasFocus = topNavHasFocus,
+                        homeIsAtTop = homeIsAtTop,
+                        discoverHasSelectedGenre = state.discover.selectedGenre != null,
+                        exitConfirmPending = exitConfirmPending,
+                        discoverHasSelectedPlatform = state.discover.selectedPlatform != null
+                    )
+                    PlatformBackHandler(enabled = backAction != MainTabBackAction.ALLOW_SYSTEM_EXIT) {
+                        when (backAction) {
+                            MainTabBackAction.CLEAR_DISCOVER_PLATFORM -> stateHolder.selectDiscoverPlatform(null)
+                            MainTabBackAction.CLEAR_DISCOVER_GENRE -> stateHolder.selectDiscoverGenre(null)
+                            MainTabBackAction.SCROLL_HOME_TO_TOP -> homeScrollToTopTrigger++
+                            MainTabBackAction.FOCUS_TOP_NAV -> requestTopNavFocus()
+                            MainTabBackAction.SWITCH_TO_HOME -> selectedTab = TopTab.HOME
+                            MainTabBackAction.SHOW_EXIT_CONFIRM -> exitConfirmPending = true
+                            MainTabBackAction.ALLOW_SYSTEM_EXIT -> Unit
+                        }
+                    }
 
                     val handleProfileClick = {
                         if (isPinLocked) {
                             pinError = null
                             showExitKidsPinModal = true
                         } else {
+                            detailBackStack = emptyList()
                             currentRoute = AppRoute.MAIN_TABS
                             stateHolder.openProfileSwitcher()
                         }
@@ -255,18 +381,14 @@ fun FreeFlixApp(
                                                 backdropUrl = item.background
                                             )
                                         },
-                                        onOpenDetail = { preview ->
-                                            stateHolder.openDetail(preview.type, preview.id, preview)
-                                            currentRoute = AppRoute.DETAIL
-                                        },
+                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
                                         onToggleMyList = { preview ->
                                             stateHolder.toggleMyListFromPreview(preview)
                                         },
                                         contentFocusRequester = homeContentFocusRequester,
+                                        scrollToTopTrigger = homeScrollToTopTrigger,
                                         onScrollStateChanged = { homeIsAtTop = it },
-                                        onMoveUpToTopBar = {
-                                            runCatching { topNavFocusRequester.requestFocus() }.isSuccess
-                                        }
+                                        onMoveUpToTopBar = { requestTopNavFocus() }
                                     )
                                 }
 
@@ -281,16 +403,15 @@ fun FreeFlixApp(
                                         onRefresh = { stateHolder.refreshDiscover() },
                                         onSelectFilter = { stateHolder.setDiscoverFilter(it) },
                                         onSelectGenre = { stateHolder.selectDiscoverGenre(it) },
+                                        onSelectPlatform = { stateHolder.selectDiscoverPlatform(it) },
                                         onSurpriseClick = {
                                             stateHolder.pickSurpriseItem()?.let { preview ->
-                                                stateHolder.openDetail(preview.type, preview.id, preview)
-                                                currentRoute = AppRoute.DETAIL
+                                                openDetailFromRoot(preview)
                                             }
                                         },
-                                        onOpenDetail = { preview ->
-                                            stateHolder.openDetail(preview.type, preview.id, preview)
-                                            currentRoute = AppRoute.DETAIL
-                                        }
+                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
+                                        contentFocusRequester = discoverContentFocusRequester,
+                                        onMoveUpToTopBar = { requestTopNavFocus() }
                                     )
                                 }
 
@@ -300,10 +421,10 @@ fun FreeFlixApp(
                                         isCompact = isCompact,
                                         onQueryChange = { stateHolder.updateSearchQuery(it) },
                                         onSearch = { stateHolder.executeSearch() },
-                                        onOpenDetail = { preview ->
-                                            stateHolder.openDetail(preview.type, preview.id, preview)
-                                            currentRoute = AppRoute.DETAIL
-                                        }
+                                        onToggleHideUnavailable = { stateHolder.setSearchHideUnavailableResults(it) },
+                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
+                                        contentFocusRequester = searchContentFocusRequester,
+                                        onMoveUpToTopBar = { requestTopNavFocus() }
                                     )
                                 }
 
@@ -311,10 +432,10 @@ fun FreeFlixApp(
                                     MyListScreen(
                                         items = state.home.feed?.myList.orEmpty(),
                                         isCompact = isCompact,
-                                        onOpenDetail = { preview ->
-                                            stateHolder.openDetail(preview.type, preview.id, preview)
-                                            currentRoute = AppRoute.DETAIL
-                                        }
+                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
+                                        contentFocusRequester = myListContentFocusRequester,
+                                        onScrollStateChanged = { myListIsAtTop = it },
+                                        onMoveUpToTopBar = { requestTopNavFocus() }
                                     )
                                 }
 
@@ -327,11 +448,19 @@ fun FreeFlixApp(
                                         onSetQuality = { stateHolder.setPreferredQuality(it) },
                                         onSetLanguage = { stateHolder.setPreferredLanguage(it) },
                                         onSetAudioMode = { stateHolder.setPreferredAudioMode(it) },
+                                        onSetHideUnavailable = { stateHolder.setHideUnavailableContent(it) },
+                                        onSetKidsHideUnavailable = { stateHolder.setKidsHideUnavailableContent(it) },
+                                        onClearAvailabilityCache = { stateHolder.clearAvailabilityCache() },
                                         onSetAutoSubsFrench = { stateHolder.setAutoSubtitlesFrench(it) },
+                                        onSetSubtitleStyle = { stateHolder.setSubtitleStyle(it) },
                                         onSetTrailerAutoplayMode = { stateHolder.setTrailerAutoplayMode(it) },
+                                        onSetDolbyVisionPolicy = { stateHolder.setDolbyVisionPolicy(it) },
+                                        onSetAutoFrameRateMode = { stateHolder.setAutoFrameRateMode(it) },
+                                        onSetNightModeEnabled = { stateHolder.setNightModeEnabled(it) },
                                         onSetParentalPinEnabled = { stateHolder.setParentalPinEnabled(it) },
                                         onChangeParentalPin = { stateHolder.setParentalPin(it) },
                                         onSwitchProfile = {
+                                            detailBackStack = emptyList()
                                             currentRoute = AppRoute.MAIN_TABS
                                             stateHolder.openProfileSwitcher()
                                         },
@@ -340,14 +469,29 @@ fun FreeFlixApp(
                                             selectedTab = TopTab.HOME
                                         },
                                         onLogout = {
+                                            detailBackStack = emptyList()
                                             currentRoute = AppRoute.MAIN_TABS
                                             selectedTab = TopTab.HOME
                                             stateHolder.logout()
-                                        }
+                                        },
+                                        currentVersionName = stateHolder.currentAppVersionName,
+                                        updateState = state.updateState,
+                                        supportsInAppApkInstall = stateHolder.supportsInAppApkInstall,
+                                        onSetUpdateSourceUrl = { stateHolder.setUpdateSourceUrl(it) },
+                                        onCheckForUpdates = { stateHolder.checkForUpdates(silent = false) },
+                                        onInstallUpdate = { stateHolder.installAvailableUpdate() },
+                                        csvImportState = state.csvImportState,
+                                        onImportNetflixCsv = { stateHolder.importNetflixCsv(it) },
+                                        onCsvPickerError = { stateHolder.reportCsvPickerError(it) },
+                                        contentFocusRequester = settingsContentFocusRequester,
+                                        onScrollStateChanged = { settingsIsAtTop = it },
+                                        onMoveUpToTopBar = { requestTopNavFocus() }
                                     )
                                 }
                             }
 
+                            val hasAppUpdate = state.updateState is AppUpdateState.Available ||
+                                state.updateState is AppUpdateState.ReadyToInstall
                             if (isCompact) {
                                 MobileHeaderBar(
                                     activeProfile = activeProfile,
@@ -361,23 +505,34 @@ fun FreeFlixApp(
                                     visibleTabs = visibleTabs,
                                     activeProfile = activeProfile,
                                     isPinLocked = isPinLocked,
+                                    hasAppUpdate = hasAppUpdate,
                                     onSelectTab = { selectedTab = it },
                                     onProfileClick = handleProfileClick,
                                     modifier = Modifier.align(Alignment.TopCenter),
                                     firstTabFocusRequester = topNavFocusRequester,
-                                    canFocus = topNavHasFocus || selectedTab != TopTab.HOME || homeIsAtTop,
+                                    canFocus = topNavCanFocus,
                                     onFocusStateChanged = { topNavHasFocus = it },
-                                    onMoveDown = if (selectedTab == TopTab.HOME && state.home.feed != null) {
-                                        { runCatching { homeContentFocusRequester.requestFocus() }.isSuccess }
-                                    } else null
+                                    onMoveDown = {
+                                        val targetRequester = when (selectedTab) {
+                                            TopTab.HOME -> homeContentFocusRequester
+                                            TopTab.DISCOVER -> discoverContentFocusRequester
+                                            TopTab.SEARCH -> searchContentFocusRequester
+                                            TopTab.MY_LIST -> myListContentFocusRequester
+                                            TopTab.SETTINGS -> settingsContentFocusRequester
+                                        }
+                                        runCatching { targetRequester.requestFocus() }.isSuccess
+                                    }
                                 )
                             }
                         }
 
                         if (isCompact) {
+                            val hasAppUpdate = state.updateState is AppUpdateState.Available ||
+                                state.updateState is AppUpdateState.ReadyToInstall
                             BottomNavBar(
                                 selectedTab = selectedTab,
                                 visibleTabs = visibleTabs,
+                                hasAppUpdate = hasAppUpdate,
                                 onSelectTab = { selectedTab = it }
                             )
                         }
@@ -417,7 +572,26 @@ fun FreeFlixApp(
                 message = state.resolvingPlaybackMessage.orEmpty()
             )
 
+            if (exitConfirmPending && currentRoute == AppRoute.MAIN_TABS && state.activePlayback == null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (isCompact) 76.dp else 28.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xE618181D))
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "Appuyez à nouveau sur Retour pour quitter",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
             state.playbackBannerError?.let { errorMsg ->
+                PlatformBackHandler { stateHolder.dismissPlaybackError() }
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

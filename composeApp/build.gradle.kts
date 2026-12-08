@@ -63,6 +63,7 @@ kotlin {
                 implementation("androidx.media3:media3-ui:1.5.1")
                 implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
                 implementation("androidx.media3:media3-common:1.5.1")
+                implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
             }
         }
 
@@ -106,8 +107,8 @@ android {
         applicationId = "io.velvet.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -165,7 +166,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Velvet"
-            packageVersion = "1.0.0"
+            packageVersion = "1.1.0"
             description = "Velvet - Streamlined Stremio cinema and series client"
             vendor = "Velvet"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec")

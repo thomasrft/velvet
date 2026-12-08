@@ -1,13 +1,18 @@
 package io.freeflix.tv.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,33 +30,46 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.freeflix.tv.data.domain.WatchedStateHelper
 import io.freeflix.tv.data.model.EpisodeVideo
 import io.freeflix.tv.data.model.MetaDetail
 import io.freeflix.tv.data.model.MetaPreview
@@ -61,8 +79,11 @@ import io.freeflix.tv.ui.components.BadgePill
 import io.freeflix.tv.ui.components.FreeFlixButton
 import io.freeflix.tv.ui.components.FreeFlixFocusableSurface
 import io.freeflix.tv.ui.components.PosterCard
+import io.freeflix.tv.ui.components.rememberKeepInViewBringIntoViewSpec
 import io.freeflix.tv.ui.theme.FreeFlixColors
+import kotlinx.coroutines.launch
 
+@kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun DetailScreen(
     state: DetailUiState,
@@ -75,11 +96,18 @@ fun DetailScreen(
     onSelectSource: (MetaDetail, EpisodeVideo?, Int) -> Unit,
     onDismissSourcePicker: () -> Unit,
     onToggleMyList: (MetaDetail) -> Unit,
+    onToggleWatched: (MetaDetail, EpisodeVideo?) -> Unit = { _, _ -> },
+    onRemoveFromContinueWatching: (MetaDetail) -> Unit = {},
     onOpenSimilar: (MetaPreview) -> Unit
 ) {
     val detail = state.detail
+    val backFocusRequester = remember { FocusRequester() }
     val playFocusRequester = remember { FocusRequester() }
+    val seasonsFocusRequester = remember { FocusRequester() }
+    val episodesFocusRequester = remember { FocusRequester() }
+    val similarFocusRequester = remember { FocusRequester() }
     val horizontalPad = if (isCompact) 18.dp else 48.dp
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(detail?.id) {
         if (detail != null && !isCompact) {
@@ -107,29 +135,37 @@ fun DetailScreen(
             return
         }
 
-        val seasons = remember(detail.videos) {
-            detail.videos
-                .map { it.season }
-                .filter { it > 0 }
-                .distinct()
-                .sorted()
-        }
-        var selectedSeason by remember(detail.id, seasons) {
-            mutableIntStateOf(seasons.firstOrNull() ?: 1)
-        }
-        val seasonEpisodes = remember(detail.videos, selectedSeason) {
-            detail.videos
-                .filter { it.season == selectedSeason }
-                .sortedBy { it.episode }
-        }
-        val defaultEpisode = remember(detail.videos) {
+        val sortedEpisodes = remember(detail.videos) {
             detail.videos
                 .filter { it.season > 0 }
                 .sortedWith(compareBy<EpisodeVideo> { it.season }.thenBy { it.episode })
-                .firstOrNull()
+        }
+        val seasons = remember(sortedEpisodes) {
+            sortedEpisodes
+                .map { it.season }
+                .distinct()
+                .sorted()
+        }
+        val resumeEpisode = remember(sortedEpisodes, state.libraryItem, state.watchedVideoIds) {
+            WatchedStateHelper.resolveResumeEpisode(
+                episodes = sortedEpisodes,
+                libraryItem = state.libraryItem,
+                watchedVideoIds = state.watchedVideoIds
+            )
+        }
+        var selectedSeason by remember(detail.id, seasons) {
+            val preferredSeason = resumeEpisode?.season?.takeIf { it in seasons }
+            mutableIntStateOf(preferredSeason ?: seasons.firstOrNull() ?: 1)
+        }
+        val seasonEpisodes = remember(sortedEpisodes, selectedSeason) {
+            sortedEpisodes
+                .filter { it.season == selectedSeason }
+                .sortedBy { it.episode }
         }
 
         val listState = rememberLazyListState()
+        val hasSeasonsSection = detail.type == "series" && seasons.isNotEmpty()
+        val hasSimilarSection = state.similarItems.isNotEmpty()
         val trailerIds = remember(detail.id, detail.trailers, detail.trailerStreams) {
             detail.trailerYoutubeIds()
         }
@@ -147,7 +183,10 @@ fun DetailScreen(
             state.sourcePickerOptions == null &&
             !isPlaybackBusy &&
             trailerIds.isNotEmpty()
+        val horizontalBringIntoViewSpec = LocalBringIntoViewSpec.current
+        val verticalBringIntoViewSpec = rememberKeepInViewBringIntoViewSpec()
 
+        CompositionLocalProvider(LocalBringIntoViewSpec provides verticalBringIntoViewSpec) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -216,6 +255,13 @@ fun DetailScreen(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = horizontalPad, top = if (isCompact) 18.dp else 28.dp)
+                            .focusRequester(backFocusRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                                    runCatching { playFocusRequester.requestFocus() }
+                                    true
+                                } else false
+                            }
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -335,15 +381,65 @@ fun DetailScreen(
 
                         Spacer(modifier = Modifier.height(2.dp))
 
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = if (isCompact) Modifier.fillMaxWidth() else Modifier
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = (if (isCompact) Modifier.fillMaxWidth() else Modifier)
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        when (event.key) {
+                                            Key.DirectionUp -> {
+                                                scope.launch {
+                                                    listState.animateScrollToItem(0, 0)
+                                                    withFrameNanos {}
+                                                    runCatching { backFocusRequester.requestFocus() }
+                                                }
+                                                true
+                                            }
+                                            Key.DirectionDown -> {
+                                                when {
+                                                    hasSeasonsSection -> {
+                                                        scope.launch {
+                                                            listState.animateScrollToItem(1)
+                                                            withFrameNanos {}
+                                                            runCatching { seasonsFocusRequester.requestFocus() }
+                                                        }
+                                                        true
+                                                    }
+                                                    hasSimilarSection -> {
+                                                        scope.launch {
+                                                            listState.animateScrollToItem(1)
+                                                            withFrameNanos {}
+                                                            runCatching { similarFocusRequester.requestFocus() }
+                                                        }
+                                                        true
+                                                    }
+                                                    else -> false
+                                                }
+                                            }
+                                            else -> false
+                                        }
+                                    } else false
+                                }
                         ) {
-                            val playLabel = if (detail.type == "series" && defaultEpisode != null) {
-                                "Regarder S${defaultEpisode.season}·E${defaultEpisode.episode}"
-                            } else {
-                                "Regarder"
+                            val savedState = state.libraryItem?.state
+                            val playLabel = when {
+                                detail.type == "series" && resumeEpisode != null -> {
+                                    val hasEpProgress = savedState != null &&
+                                        savedState.videoId == resumeEpisode.id &&
+                                        savedState.timeOffset > WatchedStateHelper.MIN_PROGRESS_MS
+                                    if (hasEpProgress) {
+                                        "Reprendre S${resumeEpisode.season}·E${resumeEpisode.episode}"
+                                    } else {
+                                        "Regarder S${resumeEpisode.season}·E${resumeEpisode.episode}"
+                                    }
+                                }
+                                detail.type == "movie" &&
+                                    savedState != null &&
+                                    savedState.timeOffset > WatchedStateHelper.MIN_PROGRESS_MS -> {
+                                    if (isCompact) "Reprendre" else "Reprendre · ${formatTime(savedState.timeOffset)}"
+                                }
+                                else -> "Regarder"
                             }
 
                             FreeFlixButton(
@@ -352,9 +448,7 @@ fun DetailScreen(
                                 focusedContainerColor = FreeFlixColors.NetflixRedBright,
                                 contentColor = Color.White,
                                 focusedContentColor = Color.White,
-                                modifier = Modifier
-                                    .focusRequester(playFocusRequester)
-                                    .then(if (isCompact) Modifier.weight(1f) else Modifier)
+                                modifier = Modifier.focusRequester(playFocusRequester)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
@@ -414,6 +508,72 @@ fun DetailScreen(
                                 }
                             }
 
+                            val watchedTargetEp = if (detail.type == "series") resumeEpisode else null
+                            val isTargetWatched = if (detail.type == "series") {
+                                watchedTargetEp != null && watchedTargetEp.id in state.watchedVideoIds
+                            } else {
+                                state.isMovieWatched
+                            }
+                            if (detail.type != "series" || watchedTargetEp != null) {
+                                FreeFlixButton(
+                                    onClick = { onToggleWatched(detail, watchedTargetEp) },
+                                    containerColor = if (isTargetWatched) {
+                                        FreeFlixColors.SuccessGreen.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.10f)
+                                    },
+                                    focusedContainerColor = Color.White,
+                                    contentColor = if (isTargetWatched) FreeFlixColors.SuccessGreen else FreeFlixColors.TextSecondary,
+                                    focusedContentColor = Color.Black
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DoneAll,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    if (!isCompact) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        val watchedLabel = when {
+                                            watchedTargetEp != null && isTargetWatched ->
+                                                "S${watchedTargetEp.season}·E${watchedTargetEp.episode} vu"
+                                            watchedTargetEp != null ->
+                                                "Marquer S${watchedTargetEp.season}·E${watchedTargetEp.episode} vu"
+                                            isTargetWatched -> "Vu"
+                                            else -> "Marquer vu"
+                                        }
+                                        Text(
+                                            text = watchedLabel,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (state.isInContinueWatching) {
+                                FreeFlixButton(
+                                    onClick = { onRemoveFromContinueWatching(detail) },
+                                    containerColor = Color.White.copy(alpha = 0.10f),
+                                    focusedContainerColor = Color.White,
+                                    contentColor = FreeFlixColors.TextSecondary,
+                                    focusedContentColor = Color.Black
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    if (!isCompact) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Retirer reprise",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+
                             if (!supportsInlineTrailerAutoplay && trailerIds.isNotEmpty()) {
                                 FreeFlixButton(
                                     onClick = { openExternalTrailer(trailerIds.first()) },
@@ -453,14 +613,43 @@ fun DetailScreen(
                             modifier = Modifier.padding(horizontal = horizontalPad, vertical = 8.dp)
                         )
 
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown) {
+                                    when (event.key) {
+                                        Key.DirectionUp -> {
+                                            scope.launch {
+                                                listState.animateScrollToItem(0, 0)
+                                                withFrameNanos {}
+                                                runCatching { playFocusRequester.requestFocus() }
+                                            }
+                                            true
+                                        }
+                                        Key.DirectionDown -> {
+                                            if (seasonEpisodes.isNotEmpty()) {
+                                                scope.launch {
+                                                    listState.animateScrollToItem(2)
+                                                    withFrameNanos {}
+                                                    runCatching { episodesFocusRequester.requestFocus() }
+                                                }
+                                                true
+                                            } else false
+                                        }
+                                        else -> false
+                                    }
+                                } else false
+                            }
                         ) {
-                            items(seasons, key = { "season_$it" }) { seasonNum ->
+                            items(seasons.size, key = { idx -> "season_${seasons[idx]}" }) { idx ->
+                                val seasonNum = seasons[idx]
                                 val selected = seasonNum == selectedSeason
+                                val anchorSeason = seasonNum == selectedSeason || (selectedSeason !in seasons && idx == 0)
                                 FreeFlixFocusableSurface(
                                     onClick = { selectedSeason = seasonNum },
+                                    modifier = if (anchorSeason) Modifier.focusRequester(seasonsFocusRequester) else Modifier,
                                     shape = RoundedCornerShape(20.dp),
                                     containerColor = if (selected) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
                                     focusedContainerColor = Color.White,
@@ -476,31 +665,96 @@ fun DetailScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
                 if (isCompact) {
-                    items(seasonEpisodes, key = { it.id }) { ep ->
+                    items(seasonEpisodes.size, key = { idx -> seasonEpisodes[idx].id }) { idx ->
+                        val ep = seasonEpisodes[idx]
+                        val isWatched = ep.id in state.watchedVideoIds
+                        val isReleased = remember(ep.released) { WatchedStateHelper.isReleased(ep) }
+                        val releaseDateLabel = remember(ep.released) { WatchedStateHelper.formatReleaseDateShort(ep.released) }
+                        val libState = state.libraryItem?.state
+                        val progressFraction = if (libState != null &&
+                            libState.videoId == ep.id &&
+                            libState.timeOffset > WatchedStateHelper.MIN_PROGRESS_MS &&
+                            libState.duration > 0L
+                        ) {
+                            (libState.timeOffset.toFloat() / libState.duration.toFloat()).coerceIn(0.03f, 0.98f)
+                        } else null
+
                         CompactEpisodeRow(
                             episode = ep,
                             fallbackBackdrop = detail.bestBackdropUrl,
-                            onClick = { onPlayOneClick(detail, ep) },
-                            modifier = Modifier.padding(horizontal = horizontalPad, vertical = 6.dp)
+                            isWatched = isWatched,
+                            progressFraction = progressFraction,
+                            isReleased = isReleased,
+                            releaseDateLabel = releaseDateLabel,
+                            onClick = { if (isReleased) onPlayOneClick(detail, ep) },
+                            modifier = Modifier
+                                .padding(horizontal = horizontalPad, vertical = 6.dp)
+                                .let { if (idx == 0) it.focusRequester(episodesFocusRequester) else it }
                         )
                     }
                 } else {
                     item(key = "episodes_row_$selectedSeason") {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(18.dp)
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier.onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown) {
+                                    when (event.key) {
+                                        Key.DirectionUp -> {
+                                            scope.launch {
+                                                listState.animateScrollToItem(1)
+                                                withFrameNanos {}
+                                                runCatching { seasonsFocusRequester.requestFocus() }
+                                            }
+                                            true
+                                        }
+                                        Key.DirectionDown -> {
+                                            if (hasSimilarSection) {
+                                                scope.launch {
+                                                    listState.animateScrollToItem(3)
+                                                    withFrameNanos {}
+                                                    runCatching { similarFocusRequester.requestFocus() }
+                                                }
+                                                true
+                                            } else false
+                                        }
+                                        else -> false
+                                    }
+                                } else false
+                            }
                         ) {
-                            items(seasonEpisodes, key = { it.id }) { ep ->
+                            items(seasonEpisodes.size, key = { idx -> seasonEpisodes[idx].id }) { idx ->
+                                val ep = seasonEpisodes[idx]
+                                val isWatched = ep.id in state.watchedVideoIds
+                                val isReleased = remember(ep.released) { WatchedStateHelper.isReleased(ep) }
+                                val releaseDateLabel = remember(ep.released) { WatchedStateHelper.formatReleaseDateShort(ep.released) }
+                                val libState = state.libraryItem?.state
+                                val progressFraction = if (libState != null &&
+                                    libState.videoId == ep.id &&
+                                    libState.timeOffset > WatchedStateHelper.MIN_PROGRESS_MS &&
+                                    libState.duration > 0L
+                                ) {
+                                    (libState.timeOffset.toFloat() / libState.duration.toFloat()).coerceIn(0.03f, 0.98f)
+                                } else null
+
                                 EpisodeCard(
                                     episode = ep,
                                     fallbackBackdrop = detail.bestBackdropUrl,
-                                    onClick = { onPlayOneClick(detail, ep) }
+                                    isWatched = isWatched,
+                                    progressFraction = progressFraction,
+                                    isReleased = isReleased,
+                                    releaseDateLabel = releaseDateLabel,
+                                    modifier = if (idx == 0) Modifier.focusRequester(episodesFocusRequester) else Modifier,
+                                    onClick = { if (isReleased) onPlayOneClick(detail, ep) }
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -508,34 +762,58 @@ fun DetailScreen(
 
             if (state.similarItems.isNotEmpty()) {
                 item(key = "similar_titles") {
-                    Text(
-                        text = "Vous aimerez aussi",
-                        color = FreeFlixColors.TextPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(
-                            start = horizontalPad,
-                            end = horizontalPad,
-                            top = 24.dp,
-                            bottom = 8.dp
-                        )
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 12.dp else 18.dp)
+                    Column(
+                        modifier = Modifier.onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                scope.launch {
+                                    if (hasSeasonsSection) {
+                                        listState.animateScrollToItem(2)
+                                        withFrameNanos {}
+                                        runCatching { episodesFocusRequester.requestFocus() }
+                                    } else {
+                                        listState.animateScrollToItem(0, 0)
+                                        withFrameNanos {}
+                                        runCatching { playFocusRequester.requestFocus() }
+                                    }
+                                }
+                                true
+                            } else false
+                        }
                     ) {
-                        items(state.similarItems, key = { "sim_${it.id}" }) { sim ->
-                            PosterCard(
-                                title = sim.name,
-                                posterUrl = sim.bestPosterUrl,
-                                subtitle = sim.releaseInfo,
-                                cardWidth = if (isCompact) 124.dp else 152.dp,
-                                onClick = { onOpenSimilar(sim) }
+                        Text(
+                            text = "Vous aimerez aussi",
+                            color = FreeFlixColors.TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(
+                                start = horizontalPad,
+                                end = horizontalPad,
+                                top = 24.dp,
+                                bottom = 8.dp
                             )
+                        )
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 12.dp else 18.dp)
+                        ) {
+                            items(state.similarItems.size, key = { idx -> "sim_${state.similarItems[idx].id}" }) { idx ->
+                                val sim = state.similarItems[idx]
+                                PosterCard(
+                                    title = sim.name,
+                                    posterUrl = sim.bestPosterUrl,
+                                    subtitle = sim.releaseInfo,
+                                    cardWidth = if (isCompact) 124.dp else 152.dp,
+                                    modifier = if (idx == 0) Modifier.focusRequester(similarFocusRequester) else Modifier,
+                                    onClick = { onOpenSimilar(sim) }
+                                )
+                            }
+                        }
                         }
                     }
                 }
             }
+        }
         }
 
         val options = state.sourcePickerOptions
@@ -554,6 +832,10 @@ fun DetailScreen(
 private fun CompactEpisodeRow(
     episode: EpisodeVideo,
     fallbackBackdrop: String?,
+    isWatched: Boolean = false,
+    progressFraction: Float? = null,
+    isReleased: Boolean = true,
+    releaseDateLabel: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -565,7 +847,9 @@ private fun CompactEpisodeRow(
         contentColor = Color.White,
         focusedContentColor = Color.White,
         focusScale = 1.02f,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (isReleased) 1f else 0.52f)
     ) {
         Row(
             modifier = Modifier
@@ -587,14 +871,66 @@ private fun CompactEpisodeRow(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(28.dp)
-                )
+                if (isReleased) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(28.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = "À venir",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(24.dp)
+                    )
+                }
+                if (isWatched && isReleased) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Vu",
+                            tint = FreeFlixColors.SuccessGreen,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "Vu",
+                            color = FreeFlixColors.SuccessGreen,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (progressFraction != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color.White.copy(alpha = 0.25f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progressFraction)
+                                .fillMaxHeight()
+                                .background(FreeFlixColors.NetflixRed)
+                        )
+                    }
+                }
             }
 
             Column(
@@ -609,6 +945,14 @@ private fun CompactEpisodeRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!isReleased) {
+                    Text(
+                        text = if (releaseDateLabel != null) "À venir · $releaseDateLabel" else "À venir",
+                        color = FreeFlixColors.VelvetGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 episode.overview?.takeIf { it.isNotBlank() }?.let { overview ->
                     Text(
                         text = overview,
@@ -627,10 +971,17 @@ private fun CompactEpisodeRow(
 private fun EpisodeCard(
     episode: EpisodeVideo,
     fallbackBackdrop: String?,
-    onClick: () -> Unit
+    isWatched: Boolean = false,
+    progressFraction: Float? = null,
+    isReleased: Boolean = true,
+    releaseDateLabel: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = Modifier.width(260.dp),
+        modifier = modifier
+            .width(260.dp)
+            .alpha(if (isReleased) 1f else 0.52f),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         FreeFlixFocusableSurface(
@@ -667,10 +1018,10 @@ private fun EpisodeCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
+                        imageVector = if (isReleased) Icons.Rounded.PlayArrow else Icons.Rounded.Schedule,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(if (isReleased) 26.dp else 22.dp)
                     )
                 }
                 Text(
@@ -685,6 +1036,60 @@ private fun EpisodeCard(
                         .background(Color.Black.copy(alpha = 0.72f))
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 )
+                if (!isReleased) {
+                    Text(
+                        text = if (releaseDateLabel != null) "À venir · $releaseDateLabel" else "À venir",
+                        color = FreeFlixColors.VelvetGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                } else if (isWatched) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Vu",
+                            tint = FreeFlixColors.SuccessGreen,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Vu",
+                            color = FreeFlixColors.SuccessGreen,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (progressFraction != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(Color.White.copy(alpha = 0.28f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progressFraction)
+                                .fillMaxHeight()
+                                .background(FreeFlixColors.NetflixRed)
+                        )
+                    }
+                }
             }
         }
 

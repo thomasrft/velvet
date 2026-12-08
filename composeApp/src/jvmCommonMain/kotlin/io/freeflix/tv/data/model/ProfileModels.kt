@@ -1,5 +1,6 @@
 package io.freeflix.tv.data.model
 
+import io.freeflix.tv.data.prefs.SubtitleStyleConfig
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -49,11 +50,23 @@ object DefaultProfiles {
 }
 
 @Serializable
+data class SeriesTrackPreference(
+    val audioLanguage: String? = null,
+    val subtitlesDisabled: Boolean? = null,
+    val subtitleLanguage: String? = null,
+    val subtitleOffsetMs: Long = 0L
+)
+
+@Serializable
 data class ProfilePreferencesData(
     val preferredQuality: String = "UHD_4K",
     val preferredLanguage: String = "FRENCH",
     val preferredAudioMode: String = "VOSTFR",
     val autoSubtitlesFrench: Boolean = true,
+    val hideUnavailableContent: Boolean = true,
+    val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val myList: List<LibraryItem> = emptyList(),
-    val watchProgress: List<LibraryItem> = emptyList()
+    val watchProgress: List<LibraryItem> = emptyList(),
+    val watchedVideos: Map<String, List<String>> = emptyMap(),
+    val seriesTrackPrefs: Map<String, SeriesTrackPreference> = emptyMap()
 )

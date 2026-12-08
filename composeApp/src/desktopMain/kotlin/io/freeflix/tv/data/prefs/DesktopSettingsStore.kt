@@ -23,11 +23,17 @@ private data class DesktopSettingsDto(
     val preferredLanguage: String = PreferredLanguage.FRENCH.name,
     val preferredAudioMode: String = PreferredAudioMode.VOSTFR.name,
     val autoSubtitlesFrench: Boolean = true,
+    val hideUnavailableContent: Boolean = true,
+    val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val trailerAutoplayMode: String = TrailerAutoplayMode.WITH_SOUND.name,
     val profiles: List<UserProfile> = DefaultProfiles.ALL,
     val profilesData: Map<String, ProfilePreferencesData> = emptyMap(),
     val parentalPin: String = "1234",
-    val parentalPinEnabled: Boolean = true
+    val parentalPinEnabled: Boolean = true,
+    val dolbyVisionPolicy: String = DolbyVisionPolicy.AUTO.name,
+    val autoFrameRateMode: String = AutoFrameRateMode.SEAMLESS.name,
+    val nightModeEnabled: Boolean = false,
+    val updateSourceUrl: String = "thomasrft/velvet"
 ) {
     fun toUserSettings(): UserSettings = UserSettings(
         authKey = authKey?.takeIf { it.isNotBlank() },
@@ -39,12 +45,20 @@ private data class DesktopSettingsDto(
         preferredAudioMode = runCatching { PreferredAudioMode.valueOf(preferredAudioMode) }
             .getOrDefault(PreferredAudioMode.VOSTFR),
         autoSubtitlesFrench = autoSubtitlesFrench,
+        hideUnavailableContent = hideUnavailableContent,
+        subtitleStyle = subtitleStyle,
         trailerAutoplayMode = runCatching { TrailerAutoplayMode.valueOf(trailerAutoplayMode) }
             .getOrDefault(TrailerAutoplayMode.WITH_SOUND),
         profiles = profiles.ifEmpty { DefaultProfiles.ALL },
         profilesData = profilesData,
         parentalPin = parentalPin.takeIf { it.length == 4 } ?: "1234",
-        parentalPinEnabled = parentalPinEnabled
+        parentalPinEnabled = parentalPinEnabled,
+        dolbyVisionPolicy = runCatching { DolbyVisionPolicy.valueOf(dolbyVisionPolicy) }
+            .getOrDefault(DolbyVisionPolicy.AUTO),
+        autoFrameRateMode = runCatching { AutoFrameRateMode.valueOf(autoFrameRateMode) }
+            .getOrDefault(AutoFrameRateMode.SEAMLESS),
+        nightModeEnabled = nightModeEnabled,
+        updateSourceUrl = updateSourceUrl
     )
 }
 
@@ -93,6 +107,14 @@ class DesktopSettingsStore(
         update { it.copy(autoSubtitlesFrench = enabled) }
     }
 
+    override suspend fun setHideUnavailableContent(enabled: Boolean) {
+        update { it.copy(hideUnavailableContent = enabled) }
+    }
+
+    override suspend fun setSubtitleStyle(style: SubtitleStyleConfig) {
+        update { it.copy(subtitleStyle = style) }
+    }
+
     override suspend fun setTrailerAutoplayMode(mode: TrailerAutoplayMode) {
         update { it.copy(trailerAutoplayMode = mode) }
     }
@@ -124,6 +146,22 @@ class DesktopSettingsStore(
         update { it.copy(parentalPinEnabled = enabled) }
     }
 
+    override suspend fun setDolbyVisionPolicy(policy: DolbyVisionPolicy) {
+        update { it.copy(dolbyVisionPolicy = policy) }
+    }
+
+    override suspend fun setAutoFrameRateMode(mode: AutoFrameRateMode) {
+        update { it.copy(autoFrameRateMode = mode) }
+    }
+
+    override suspend fun setNightModeEnabled(enabled: Boolean) {
+        update { it.copy(nightModeEnabled = enabled) }
+    }
+
+    override suspend fun setUpdateSourceUrl(url: String) {
+        update { it.copy(updateSourceUrl = url.trim()) }
+    }
+
     private suspend fun update(transform: (UserSettings) -> UserSettings) {
         mutex.withLock {
             val next = transform(_flow.value)
@@ -138,11 +176,17 @@ class DesktopSettingsStore(
                         preferredLanguage = next.preferredLanguage.name,
                         preferredAudioMode = next.preferredAudioMode.name,
                         autoSubtitlesFrench = next.autoSubtitlesFrench,
+                        hideUnavailableContent = next.hideUnavailableContent,
+                        subtitleStyle = next.subtitleStyle,
                         trailerAutoplayMode = next.trailerAutoplayMode.name,
                         profiles = next.profiles,
                         profilesData = next.profilesData,
                         parentalPin = next.parentalPin,
-                        parentalPinEnabled = next.parentalPinEnabled
+                        parentalPinEnabled = next.parentalPinEnabled,
+                        dolbyVisionPolicy = next.dolbyVisionPolicy.name,
+                        autoFrameRateMode = next.autoFrameRateMode.name,
+                        nightModeEnabled = next.nightModeEnabled,
+                        updateSourceUrl = next.updateSourceUrl
                     )
                     settingsFile.writeText(StremioJson.instance.encodeToString(dto))
                 }

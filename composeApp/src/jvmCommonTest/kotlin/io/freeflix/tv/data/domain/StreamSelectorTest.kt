@@ -131,4 +131,99 @@ class StreamSelectorTest {
         )
         assertEquals("https://debrid.example.com/eng.mkv", originalResult.options.first().stream.url)
     }
+
+    @Test
+    fun `preferredBingeGroup prioritizes matching cached stream without promoting uncached or CAM`() {
+        val raw = listOf(
+            RawAddonStreams(
+                addonName = "Torrentio",
+                streams = listOf(
+                    StreamItem(
+                        name = "Torrentio\n[RD+] 4K",
+                        title = "Show.S01E02.2160p.WEB-DL.HDR.mkv\n💾 5.0 GB",
+                        behaviorHints = StreamBehaviorHints(bingeGroup = "group-other"),
+                        url = "https://rd.example.com/other.mkv"
+                    ),
+                    StreamItem(
+                        name = "Torrentio\n[RD+] 4K",
+                        title = "Show.S01E02.2160p.WEB-DL.mkv\n💾 4.8 GB",
+                        behaviorHints = StreamBehaviorHints(bingeGroup = "group-match"),
+                        url = "https://rd.example.com/match.mkv"
+                    ),
+                    StreamItem(
+                        name = "Torrentio\n[RD download] 4K",
+                        title = "Show.S01E02.2160p.WEB-DL.mkv\n💾 4.9 GB",
+                        behaviorHints = StreamBehaviorHints(bingeGroup = "group-uncached"),
+                        url = "https://rd.example.com/uncached.mkv"
+                    ),
+                    StreamItem(
+                        name = "Torrentio\n4K",
+                        title = "Show.S01E02.2160p.CAM.mkv",
+                        behaviorHints = StreamBehaviorHints(bingeGroup = "group-uncached"),
+                        url = "https://rd.example.com/cam.mkv"
+                    )
+                )
+            )
+        )
+
+        val matched = StreamSelector.rankStreams(
+            rawGroups = raw,
+            preferredQuality = PreferredQuality.UHD_4K,
+            preferredAudioMode = PreferredAudioMode.VOSTFR,
+            preferredBingeGroup = "group-match"
+        )
+        assertEquals("https://rd.example.com/match.mkv", matched.options.first().stream.url)
+
+        val safeFallback = StreamSelector.rankStreams(
+            rawGroups = raw,
+            preferredQuality = PreferredQuality.UHD_4K,
+            preferredAudioMode = PreferredAudioMode.VOSTFR,
+            preferredBingeGroup = "group-uncached"
+        )
+        assertEquals("https://rd.example.com/other.mkv", safeFallback.options.first().stream.url)
+    }
+
+    @Test
+    fun `avoidDolbyVision penalizes DV streams so HDR10 wins while allowing DV when supported`() {
+        val raw = listOf(
+            RawAddonStreams(
+                addonName = "Torrentio",
+                streams = listOf(
+                    StreamItem(
+                        name = "Torrentio\n[RD+] 4K",
+                        title = "Movie.2025.2160p.DV.DoVi.WEB-DL.mkv\n💾 16.0 GB",
+                        url = "https://rd.example.com/dv-only.mkv"
+                    ),
+                    StreamItem(
+                        name = "Torrentio\n[RD+] 4K",
+                        title = "Movie.2025.2160p.Dolby.Vision.HDR10.WEB-DL.mkv\n💾 15.0 GB",
+                        url = "https://rd.example.com/dv-hdr10.mkv"
+                    ),
+                    StreamItem(
+                        name = "Torrentio\n[RD+] 4K",
+                        title = "Movie.2025.2160p.HDR10.WEB-DL.mkv\n💾 14.0 GB",
+                        url = "https://rd.example.com/hdr10.mkv"
+                    )
+                )
+            )
+        )
+
+        val avoided = StreamSelector.rankStreams(
+            rawGroups = raw,
+            preferredQuality = PreferredQuality.UHD_4K,
+            preferredAudioMode = PreferredAudioMode.VOSTFR,
+            avoidDolbyVision = true
+        )
+        assertEquals("https://rd.example.com/hdr10.mkv", avoided.options[0].stream.url)
+        assertEquals("https://rd.example.com/dv-hdr10.mkv", avoided.options[1].stream.url)
+        assertEquals("https://rd.example.com/dv-only.mkv", avoided.options[2].stream.url)
+
+        val allowed = StreamSelector.rankStreams(
+            rawGroups = raw,
+            preferredQuality = PreferredQuality.UHD_4K,
+            preferredAudioMode = PreferredAudioMode.VOSTFR,
+            avoidDolbyVision = false
+        )
+        assertEquals("https://rd.example.com/dv-only.mkv", allowed.options[0].stream.url)
+    }
 }
