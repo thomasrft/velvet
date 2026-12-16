@@ -107,8 +107,8 @@ android {
         applicationId = "io.velvet.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -166,7 +166,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Velvet"
-            packageVersion = "1.1.0"
+            packageVersion = "1.3.0"
             description = "Velvet - Streamlined Stremio cinema and series client"
             vendor = "Velvet"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec")

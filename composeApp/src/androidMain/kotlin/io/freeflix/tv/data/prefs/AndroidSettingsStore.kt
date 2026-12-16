@@ -1,6 +1,7 @@
 package io.freeflix.tv.data.prefs
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -38,7 +39,9 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
         val UPDATE_SOURCE_URL = stringPreferencesKey("update_source_url")
     }
 
-    override val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+    override val settingsFlow: Flow<UserSettings> = context.dataStore.data.map(::mapPreferences)
+
+    private fun mapPreferences(prefs: Preferences): UserSettings {
         val quality = prefs[Keys.PREFERRED_QUALITY]?.let { raw ->
             runCatching { PreferredQuality.valueOf(raw) }.getOrNull()
         } ?: PreferredQuality.UHD_4K
@@ -81,7 +84,7 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
             runCatching { AutoFrameRateMode.valueOf(raw) }.getOrNull()
         } ?: AutoFrameRateMode.SEAMLESS
 
-        UserSettings(
+        return UserSettings(
             authKey = prefs[Keys.AUTH_KEY]?.takeIf { it.isNotBlank() },
             userEmail = prefs[Keys.USER_EMAIL]?.takeIf { it.isNotBlank() },
             preferredQuality = quality,
@@ -166,12 +169,11 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
         profile: UserProfile,
         transform: (ProfilePreferencesData) -> ProfilePreferencesData
     ) {
-        val snapshot = current()
-        val currentMap = snapshot.profilesData.toMutableMap()
-        val existing = currentMap[profile.id] ?: snapshot.defaultProfileData(profile)
-        currentMap[profile.id] = transform(existing)
-
         context.dataStore.edit { prefs ->
+            val snapshot = mapPreferences(prefs)
+            val currentMap = snapshot.profilesData.toMutableMap()
+            val existing = currentMap[profile.id] ?: snapshot.defaultProfileData(profile)
+            currentMap[profile.id] = transform(existing)
             prefs[Keys.PROFILES_DATA_JSON] = StremioJson.instance.encodeToString(currentMap)
         }
     }

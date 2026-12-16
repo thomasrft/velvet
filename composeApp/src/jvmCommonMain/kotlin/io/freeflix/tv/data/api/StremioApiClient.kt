@@ -13,11 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import okhttp3.MediaType.Companion.toMediaType
@@ -132,12 +129,18 @@ class StremioApiClient(
         }
 
     suspend fun putLibraryItem(authKey: String, item: LibraryItem): Boolean =
-        withContext(Dispatchers.IO) {
+        putLibraryItems(authKey, listOf(item))
+
+    suspend fun putLibraryItems(authKey: String, items: List<LibraryItem>): Boolean {
+        if (items.isEmpty()) return true
+        return withContext(Dispatchers.IO) {
             val payload = buildJsonObject {
                 put("authKey", authKey)
                 put("collection", "libraryItem")
                 putJsonArray("changes") {
-                    add(json.encodeToJsonElement(item))
+                    for (item in items) {
+                        add(json.encodeToJsonElement(item))
+                    }
                 }
             }
             val request = Request.Builder()
@@ -149,6 +152,7 @@ class StremioApiClient(
             val envelope = runCatching { json.decodeFromString<DatastorePutEnvelope>(body) }.getOrNull()
             envelope?.error == null
         }
+    }
 
     private fun executeForBody(request: Request): String {
         httpClient.newCall(request).execute().use { response ->
@@ -180,11 +184,5 @@ class StremioApiClient(
                 LinkPollState.Pending
             }
         }
-
-        fun parseErrorMessage(rawJson: String): String? = runCatching {
-            val root: JsonElement = StremioJson.instance.parseToJsonElement(rawJson)
-            root.jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content
-                ?: root.jsonObject["error"]?.jsonPrimitive?.content
-        }.getOrNull()
     }
 }

@@ -38,9 +38,12 @@ interface PlatformAppUpdater {
     suspend fun installUpdate(info: AppUpdateInfo, onProgress: (Int) -> Unit): Result<String>
 }
 
+const val APP_VERSION_NAME = "1.3.0"
+const val APP_VERSION_CODE = 6
+
 object NoOpAppUpdater : PlatformAppUpdater {
-    override val currentVersionName: String = "1.1.0"
-    override val currentVersionCode: Int = 2
+    override val currentVersionName: String = APP_VERSION_NAME
+    override val currentVersionCode: Int = APP_VERSION_CODE
     override val supportsInAppApkInstall: Boolean = false
     override suspend fun installUpdate(info: AppUpdateInfo, onProgress: (Int) -> Unit): Result<String> =
         Result.failure(UnsupportedOperationException("Mise à jour non supportée sur cette plateforme"))
@@ -88,14 +91,14 @@ class AppUpdateChecker(
 
         return withContext(Dispatchers.IO) {
             val response = withTimeoutOrNull(12_000L) {
-                runCatching {
+                suspendRunCatching {
                     val req = Request.Builder()
                         .url(endpoint)
                         .header("Accept", "application/vnd.github+json, application/json")
                         .header("User-Agent", "Velvet-Updater")
                         .get()
                         .build()
-                    httpClient.newCall(req).execute().use { resp ->
+                    httpClient.executeCancellable(req).use { resp ->
                         if (!resp.isSuccessful) {
                             throw IOException("HTTP ${resp.code}")
                         }

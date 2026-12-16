@@ -1,5 +1,11 @@
 package io.freeflix.tv.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +91,7 @@ fun FreeFlixApp(
         if (activeProfile?.isKids == true && selectedTab == TopTab.SETTINGS) {
             selectedTab = TopTab.HOME
         }
+        currentRoute = AppRoute.MAIN_TABS
         detailBackStack = emptyList()
         exitConfirmPending = false
     }
@@ -176,102 +184,45 @@ fun FreeFlixApp(
                             stored + state.detail.watchedVideoIds
                         } else stored
                     }
-                    val seriesTrackPref = if (session.target.type == "series") {
-                        effectiveProfile.seriesTrackPrefs[session.target.itemId]
-                    } else null
-                    FreeFlixPlayerScreen(
-                        session = session,
-                        settings = state.settings.effectiveUserSettingsFor(activeProfile),
-                        okHttpClient = okHttpClient,
-                        isCompact = isCompact,
-                        watchedVideoIds = watchedForPlayback,
-                        seriesTrackPref = seriesTrackPref,
-                        onSyncProgress = { target, pos, dur ->
-                            stateHolder.syncProgress(target, pos, dur)
-                        },
-                        onPlayPreviousEpisode = { target, bingeGroup ->
-                            stateHolder.playPreviousEpisode(target, bingeGroup)
-                        },
-                        onPlayNextEpisode = { target, bingeGroup ->
-                            stateHolder.playNextEpisode(target, bingeGroup)
-                        },
-                        onPlayEpisode = { target, episode, bingeGroup ->
-                            stateHolder.playSpecificEpisode(target, episode, bingeGroup)
-                        },
-                        onPrefetchNextEpisode = { target, bingeGroup ->
-                            stateHolder.prefetchNextEpisode(target, bingeGroup)
-                        },
-                        onUpdateSubtitleStyle = { style ->
-                            stateHolder.setSubtitleStyle(style)
-                        },
-                        onUpdateSeriesTrackPref = { seriesId, transform ->
-                            stateHolder.updateSeriesTrackPreference(seriesId, transform)
-                        },
-                        onToggleNightMode = {
-                            stateHolder.setNightModeEnabled(!state.settings.nightModeEnabled)
-                        },
-                        onClose = { stateHolder.closePlayer() }
-                    )
+                    val seriesTrackPref = effectiveProfile.seriesTrackPrefs[session.target.itemId]
+                    key(session.target.videoId) {
+                        FreeFlixPlayerScreen(
+                            session = session,
+                            settings = state.settings.effectiveUserSettingsFor(activeProfile),
+                            okHttpClient = okHttpClient,
+                            isCompact = isCompact,
+                            watchedVideoIds = watchedForPlayback,
+                            seriesTrackPref = seriesTrackPref,
+                            onSyncProgress = { target, pos, dur ->
+                                stateHolder.syncProgress(target, pos, dur)
+                            },
+                            onPlayPreviousEpisode = { target, bingeGroup ->
+                                stateHolder.playPreviousEpisode(target, bingeGroup)
+                            },
+                            onPlayNextEpisode = { target, bingeGroup ->
+                                stateHolder.playNextEpisode(target, bingeGroup)
+                            },
+                            onPlayEpisode = { target, episode, bingeGroup ->
+                                stateHolder.playSpecificEpisode(target, episode, bingeGroup)
+                            },
+                            onPrefetchNextEpisode = { target, bingeGroup ->
+                                stateHolder.prefetchNextEpisode(target, bingeGroup)
+                            },
+                            onUpdateSubtitleStyle = { style ->
+                                stateHolder.setSubtitleStyle(style)
+                            },
+                            onUpdateSeriesTrackPref = { seriesId, transform ->
+                                stateHolder.updateSeriesTrackPreference(seriesId, transform)
+                            },
+                            onToggleNightMode = {
+                                stateHolder.setNightModeEnabled(!state.settings.nightModeEnabled)
+                            },
+                            onClose = { stateHolder.closePlayer() }
+                        )
+                    }
                 }
 
-                currentRoute == AppRoute.DETAIL -> {
-                    PlatformBackHandler { handleDetailBack() }
-                    DetailScreen(
-                        state = state.detail,
-                        isCompact = isCompact,
-                        isPlaybackBusy = isPlaybackBusy,
-                        trailerAutoplayMode = state.settings.trailerAutoplayMode,
-                        onBack = { handleDetailBack() },
-                        onPlayOneClick = { detail, episode ->
-                            stateHolder.launchOneClickPlayback(
-                                itemId = detail.id,
-                                type = detail.type,
-                                title = detail.name,
-                                posterUrl = detail.bestPosterUrl,
-                                backdropUrl = detail.bestBackdropUrl,
-                                episode = episode
-                            )
-                        },
-                        onShowSourcePicker = { detail, episode ->
-                            stateHolder.launchOneClickPlayback(
-                                itemId = detail.id,
-                                type = detail.type,
-                                title = detail.name,
-                                posterUrl = detail.bestPosterUrl,
-                                backdropUrl = detail.bestBackdropUrl,
-                                episode = episode,
-                                showSourcePickerOnly = true
-                            )
-                        },
-                        onSelectSource = { detail, episode, idx ->
-                            stateHolder.startPlaybackWithChosenSource(
-                                itemId = detail.id,
-                                type = detail.type,
-                                title = detail.name,
-                                posterUrl = detail.bestPosterUrl,
-                                backdropUrl = detail.bestBackdropUrl,
-                                episode = episode,
-                                chosenIndex = idx
-                            )
-                        },
-                        onDismissSourcePicker = { stateHolder.dismissSourcePicker() },
-                        onToggleMyList = { detail -> stateHolder.toggleMyList(detail) },
-                        onToggleWatched = { detail, episode ->
-                            stateHolder.toggleDetailWatched(detail, episode)
-                        },
-                        onRemoveFromContinueWatching = { detail ->
-                            stateHolder.removeFromContinueWatching(detail)
-                        },
-                        onOpenSimilar = { preview ->
-                            state.detail.detail?.toPreview()?.let { current ->
-                                detailBackStack = detailBackStack + current
-                            }
-                            stateHolder.openDetail(preview.type, preview.id, preview)
-                        }
-                    )
-                }
-
-                else -> {
+                currentRoute == AppRoute.DETAIL || currentRoute == AppRoute.MAIN_TABS -> {
                     val isPinLocked = activeProfile.isKids && state.settings.parentalPinEnabled
                     val topNavFocusRequester = remember { FocusRequester() }
                     val homeContentFocusRequester = remember { FocusRequester() }
@@ -316,27 +267,6 @@ fun FreeFlixApp(
                         return true
                     }
 
-                    val backAction = resolveMainTabBackAction(
-                        selectedTab = selectedTab,
-                        isCompact = isCompact,
-                        topNavHasFocus = topNavHasFocus,
-                        homeIsAtTop = homeIsAtTop,
-                        discoverHasSelectedGenre = state.discover.selectedGenre != null,
-                        exitConfirmPending = exitConfirmPending,
-                        discoverHasSelectedPlatform = state.discover.selectedPlatform != null
-                    )
-                    PlatformBackHandler(enabled = backAction != MainTabBackAction.ALLOW_SYSTEM_EXIT) {
-                        when (backAction) {
-                            MainTabBackAction.CLEAR_DISCOVER_PLATFORM -> stateHolder.selectDiscoverPlatform(null)
-                            MainTabBackAction.CLEAR_DISCOVER_GENRE -> stateHolder.selectDiscoverGenre(null)
-                            MainTabBackAction.SCROLL_HOME_TO_TOP -> homeScrollToTopTrigger++
-                            MainTabBackAction.FOCUS_TOP_NAV -> requestTopNavFocus()
-                            MainTabBackAction.SWITCH_TO_HOME -> selectedTab = TopTab.HOME
-                            MainTabBackAction.SHOW_EXIT_CONFIRM -> exitConfirmPending = true
-                            MainTabBackAction.ALLOW_SYSTEM_EXIT -> Unit
-                        }
-                    }
-
                     val handleProfileClick = {
                         if (isPinLocked) {
                             pinError = null
@@ -348,203 +278,294 @@ fun FreeFlixApp(
                         }
                     }
 
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                        ) {
-                            when (selectedTab) {
-                                TopTab.HOME -> {
-                                    HomeScreen(
-                                        state = state.home,
-                                        isCompact = isCompact,
-                                        isPlaybackBusy = isPlaybackBusy,
-                                        trailerAutoplayMode = state.settings.trailerAutoplayMode,
-                                        isInMyList = { id -> stateHolder.isInMyList(id) },
-                                        onRetry = { stateHolder.refreshHome(forceRefresh = true) },
-                                        onPlayOneClick = { preview ->
-                                            stateHolder.launchOneClickPlayback(
-                                                itemId = preview.id,
-                                                type = preview.type,
-                                                title = preview.name,
-                                                posterUrl = preview.bestPosterUrl,
-                                                backdropUrl = preview.bestBackdropUrl
-                                            )
-                                        },
-                                        onResumeLibraryItem = { item ->
-                                            stateHolder.launchOneClickPlayback(
-                                                itemId = item.id,
-                                                type = item.type,
-                                                title = item.name,
-                                                posterUrl = item.poster,
-                                                backdropUrl = item.background
-                                            )
-                                        },
-                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
-                                        onToggleMyList = { preview ->
-                                            stateHolder.toggleMyListFromPreview(preview)
-                                        },
-                                        contentFocusRequester = homeContentFocusRequester,
-                                        scrollToTopTrigger = homeScrollToTopTrigger,
-                                        onScrollStateChanged = { homeIsAtTop = it },
-                                        onMoveUpToTopBar = { requestTopNavFocus() }
-                                    )
-                                }
-
-                                TopTab.DISCOVER -> {
-                                    LaunchedEffect(activeProfile.id) {
-                                        stateHolder.loadDiscoverIfNeeded()
-                                    }
-                                    DiscoverScreen(
-                                        state = state.discover,
-                                        isCompact = isCompact,
-                                        isKidsMode = activeProfile.isKids,
-                                        onRefresh = { stateHolder.refreshDiscover() },
-                                        onSelectFilter = { stateHolder.setDiscoverFilter(it) },
-                                        onSelectGenre = { stateHolder.selectDiscoverGenre(it) },
-                                        onSelectPlatform = { stateHolder.selectDiscoverPlatform(it) },
-                                        onSurpriseClick = {
-                                            stateHolder.pickSurpriseItem()?.let { preview ->
-                                                openDetailFromRoot(preview)
-                                            }
-                                        },
-                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
-                                        contentFocusRequester = discoverContentFocusRequester,
-                                        onMoveUpToTopBar = { requestTopNavFocus() }
-                                    )
-                                }
-
-                                TopTab.SEARCH -> {
-                                    SearchScreen(
-                                        state = state.search,
-                                        isCompact = isCompact,
-                                        onQueryChange = { stateHolder.updateSearchQuery(it) },
-                                        onSearch = { stateHolder.executeSearch() },
-                                        onToggleHideUnavailable = { stateHolder.setSearchHideUnavailableResults(it) },
-                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
-                                        contentFocusRequester = searchContentFocusRequester,
-                                        onMoveUpToTopBar = { requestTopNavFocus() }
-                                    )
-                                }
-
-                                TopTab.MY_LIST -> {
-                                    MyListScreen(
-                                        items = state.home.feed?.myList.orEmpty(),
-                                        isCompact = isCompact,
-                                        onOpenDetail = { preview -> openDetailFromRoot(preview) },
-                                        contentFocusRequester = myListContentFocusRequester,
-                                        onScrollStateChanged = { myListIsAtTop = it },
-                                        onMoveUpToTopBar = { requestTopNavFocus() }
-                                    )
-                                }
-
-                                TopTab.SETTINGS -> {
-                                    SettingsScreen(
-                                        activeProfile = activeProfile,
-                                        settings = state.settings,
-                                        addonsCount = state.home.feed?.addonsCount ?: 0,
-                                        isCompact = isCompact,
-                                        onSetQuality = { stateHolder.setPreferredQuality(it) },
-                                        onSetLanguage = { stateHolder.setPreferredLanguage(it) },
-                                        onSetAudioMode = { stateHolder.setPreferredAudioMode(it) },
-                                        onSetHideUnavailable = { stateHolder.setHideUnavailableContent(it) },
-                                        onSetKidsHideUnavailable = { stateHolder.setKidsHideUnavailableContent(it) },
-                                        onClearAvailabilityCache = { stateHolder.clearAvailabilityCache() },
-                                        onSetAutoSubsFrench = { stateHolder.setAutoSubtitlesFrench(it) },
-                                        onSetSubtitleStyle = { stateHolder.setSubtitleStyle(it) },
-                                        onSetTrailerAutoplayMode = { stateHolder.setTrailerAutoplayMode(it) },
-                                        onSetDolbyVisionPolicy = { stateHolder.setDolbyVisionPolicy(it) },
-                                        onSetAutoFrameRateMode = { stateHolder.setAutoFrameRateMode(it) },
-                                        onSetNightModeEnabled = { stateHolder.setNightModeEnabled(it) },
-                                        onSetParentalPinEnabled = { stateHolder.setParentalPinEnabled(it) },
-                                        onChangeParentalPin = { stateHolder.setParentalPin(it) },
-                                        onSwitchProfile = {
-                                            detailBackStack = emptyList()
-                                            currentRoute = AppRoute.MAIN_TABS
-                                            stateHolder.openProfileSwitcher()
-                                        },
-                                        onRefreshAddons = {
-                                            stateHolder.refreshHome(forceRefresh = true)
-                                            selectedTab = TopTab.HOME
-                                        },
-                                        onLogout = {
-                                            detailBackStack = emptyList()
-                                            currentRoute = AppRoute.MAIN_TABS
-                                            selectedTab = TopTab.HOME
-                                            stateHolder.logout()
-                                        },
-                                        currentVersionName = stateHolder.currentAppVersionName,
-                                        updateState = state.updateState,
-                                        supportsInAppApkInstall = stateHolder.supportsInAppApkInstall,
-                                        onSetUpdateSourceUrl = { stateHolder.setUpdateSourceUrl(it) },
-                                        onCheckForUpdates = { stateHolder.checkForUpdates(silent = false) },
-                                        onInstallUpdate = { stateHolder.installAvailableUpdate() },
-                                        csvImportState = state.csvImportState,
-                                        onImportNetflixCsv = { stateHolder.importNetflixCsv(it) },
-                                        onCsvPickerError = { stateHolder.reportCsvPickerError(it) },
-                                        contentFocusRequester = settingsContentFocusRequester,
-                                        onScrollStateChanged = { settingsIsAtTop = it },
-                                        onMoveUpToTopBar = { requestTopNavFocus() }
-                                    )
-                                }
-                            }
-
-                            val hasAppUpdate = state.updateState is AppUpdateState.Available ||
-                                state.updateState is AppUpdateState.ReadyToInstall
-                            if (isCompact) {
-                                MobileHeaderBar(
-                                    activeProfile = activeProfile,
-                                    isPinLocked = isPinLocked,
-                                    onProfileClick = handleProfileClick,
-                                    modifier = Modifier.align(Alignment.TopCenter)
-                                )
-                            } else {
-                                TopNavBar(
-                                    selectedTab = selectedTab,
-                                    visibleTabs = visibleTabs,
-                                    activeProfile = activeProfile,
-                                    isPinLocked = isPinLocked,
-                                    hasAppUpdate = hasAppUpdate,
-                                    onSelectTab = { selectedTab = it },
-                                    onProfileClick = handleProfileClick,
-                                    modifier = Modifier.align(Alignment.TopCenter),
-                                    firstTabFocusRequester = topNavFocusRequester,
-                                    canFocus = topNavCanFocus,
-                                    onFocusStateChanged = { topNavHasFocus = it },
-                                    onMoveDown = {
-                                        val targetRequester = when (selectedTab) {
-                                            TopTab.HOME -> homeContentFocusRequester
-                                            TopTab.DISCOVER -> discoverContentFocusRequester
-                                            TopTab.SEARCH -> searchContentFocusRequester
-                                            TopTab.MY_LIST -> myListContentFocusRequester
-                                            TopTab.SETTINGS -> settingsContentFocusRequester
-                                        }
-                                        runCatching { targetRequester.requestFocus() }.isSuccess
-                                    }
-                                )
-                            }
+                    AnimatedContent(
+                        targetState = currentRoute,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120))
                         }
-
-                        if (isCompact) {
-                            val hasAppUpdate = state.updateState is AppUpdateState.Available ||
-                                state.updateState is AppUpdateState.ReadyToInstall
-                            BottomNavBar(
-                                selectedTab = selectedTab,
-                                visibleTabs = visibleTabs,
-                                hasAppUpdate = hasAppUpdate,
-                                onSelectTab = { selectedTab = it }
+                    ) { route ->
+                        if (route == AppRoute.DETAIL) {
+                            PlatformBackHandler { handleDetailBack() }
+                            DetailScreen(
+                                state = state.detail,
+                                isCompact = isCompact,
+                                isPlaybackBusy = isPlaybackBusy,
+                                trailerAutoplayMode = state.settings.trailerAutoplayMode,
+                                onBack = { handleDetailBack() },
+                                onPlayOneClick = { detail, episode ->
+                                    stateHolder.launchOneClickPlayback(
+                                        itemId = detail.id,
+                                        type = detail.type,
+                                        title = detail.name,
+                                        posterUrl = detail.bestPosterUrl,
+                                        backdropUrl = detail.bestBackdropUrl,
+                                        episode = episode
+                                    )
+                                },
+                                onShowSourcePicker = { detail, episode ->
+                                    stateHolder.launchOneClickPlayback(
+                                        itemId = detail.id,
+                                        type = detail.type,
+                                        title = detail.name,
+                                        posterUrl = detail.bestPosterUrl,
+                                        backdropUrl = detail.bestBackdropUrl,
+                                        episode = episode,
+                                        showSourcePickerOnly = true
+                                    )
+                                },
+                                onSelectSource = { detail, episode, idx ->
+                                    stateHolder.startPlaybackWithChosenSource(
+                                        itemId = detail.id,
+                                        type = detail.type,
+                                        title = detail.name,
+                                        posterUrl = detail.bestPosterUrl,
+                                        backdropUrl = detail.bestBackdropUrl,
+                                        episode = episode,
+                                        chosenIndex = idx
+                                    )
+                                },
+                                onDismissSourcePicker = { stateHolder.dismissSourcePicker() },
+                                onToggleMyList = { detail -> stateHolder.toggleMyList(detail) },
+                                onToggleWatched = { detail, episode ->
+                                    stateHolder.toggleDetailWatched(detail, episode)
+                                },
+                                onRemoveFromContinueWatching = { detail ->
+                                    stateHolder.removeFromContinueWatching(detail)
+                                },
+                                onOpenSimilar = { preview ->
+                                    state.detail.detail?.toPreview()?.let { current ->
+                                        detailBackStack = detailBackStack + current
+                                    }
+                                    stateHolder.openDetail(preview.type, preview.id, preview)
+                                }
                             )
+                        } else {
+                            val backAction = resolveMainTabBackAction(
+                                selectedTab = selectedTab,
+                                isCompact = isCompact,
+                                topNavHasFocus = topNavHasFocus,
+                                homeIsAtTop = homeIsAtTop,
+                                discoverHasSelectedGenre = state.discover.selectedGenre != null,
+                                exitConfirmPending = exitConfirmPending,
+                                discoverHasSelectedPlatform = state.discover.selectedPlatform != null
+                            )
+                            PlatformBackHandler(enabled = backAction != MainTabBackAction.ALLOW_SYSTEM_EXIT) {
+                                when (backAction) {
+                                    MainTabBackAction.CLEAR_DISCOVER_PLATFORM -> stateHolder.selectDiscoverPlatform(null)
+                                    MainTabBackAction.CLEAR_DISCOVER_GENRE -> stateHolder.selectDiscoverGenre(null)
+                                    MainTabBackAction.SCROLL_HOME_TO_TOP -> homeScrollToTopTrigger++
+                                    MainTabBackAction.FOCUS_TOP_NAV -> requestTopNavFocus()
+                                    MainTabBackAction.SWITCH_TO_HOME -> selectedTab = TopTab.HOME
+                                    MainTabBackAction.SHOW_EXIT_CONFIRM -> exitConfirmPending = true
+                                    MainTabBackAction.ALLOW_SYSTEM_EXIT -> Unit
+                                }
+                            }
+
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                ) {
+                                    Crossfade(
+                                        targetState = selectedTab,
+                                        animationSpec = tween(durationMillis = 180)
+                                    ) { tab ->
+                                        when (tab) {
+                                            TopTab.HOME -> {
+                                                HomeScreen(
+                                                    state = state.home,
+                                                    isCompact = isCompact,
+                                                    isPlaybackBusy = isPlaybackBusy,
+                                                    trailerAutoplayMode = state.settings.trailerAutoplayMode,
+                                                    isInMyList = { id -> stateHolder.isInMyList(id) },
+                                                    onRetry = { stateHolder.refreshHome(forceRefresh = true) },
+                                                    onPlayOneClick = { preview ->
+                                                        stateHolder.launchOneClickPlayback(
+                                                            itemId = preview.id,
+                                                            type = preview.type,
+                                                            title = preview.name,
+                                                            posterUrl = preview.bestPosterUrl,
+                                                            backdropUrl = preview.bestBackdropUrl
+                                                        )
+                                                    },
+                                                    onResumeLibraryItem = { item ->
+                                                        stateHolder.launchOneClickPlayback(
+                                                            itemId = item.id,
+                                                            type = item.type,
+                                                            title = item.name,
+                                                            posterUrl = item.poster,
+                                                            backdropUrl = item.background
+                                                        )
+                                                    },
+                                                    onOpenDetail = { preview -> openDetailFromRoot(preview) },
+                                                    onToggleMyList = { preview ->
+                                                        stateHolder.toggleMyListFromPreview(preview)
+                                                    },
+                                                    onOpenPlatform = { platform ->
+                                                        stateHolder.loadDiscoverIfNeeded()
+                                                        stateHolder.selectDiscoverPlatform(platform)
+                                                        selectedTab = TopTab.DISCOVER
+                                                    },
+                                                    contentFocusRequester = homeContentFocusRequester,
+                                                    scrollToTopTrigger = homeScrollToTopTrigger,
+                                                    onScrollStateChanged = { homeIsAtTop = it },
+                                                    onMoveUpToTopBar = { requestTopNavFocus() }
+                                                )
+                                            }
+
+                                            TopTab.DISCOVER -> {
+                                                LaunchedEffect(activeProfile.id) {
+                                                    stateHolder.loadDiscoverIfNeeded()
+                                                }
+                                                DiscoverScreen(
+                                                    state = state.discover,
+                                                    isCompact = isCompact,
+                                                    isKidsMode = activeProfile.isKids,
+                                                    onRefresh = { stateHolder.refreshDiscover() },
+                                                    onSelectFilter = { stateHolder.setDiscoverFilter(it) },
+                                                    onSelectGenre = { stateHolder.selectDiscoverGenre(it) },
+                                                    onSelectPlatform = { stateHolder.selectDiscoverPlatform(it) },
+                                                    onSurpriseClick = {
+                                                        stateHolder.pickSurpriseItem()?.let { preview ->
+                                                            openDetailFromRoot(preview)
+                                                        }
+                                                    },
+                                                    onOpenDetail = { preview -> openDetailFromRoot(preview) },
+                                                    contentFocusRequester = discoverContentFocusRequester,
+                                                    onMoveUpToTopBar = { requestTopNavFocus() }
+                                                )
+                                            }
+
+                                            TopTab.SEARCH -> {
+                                                SearchScreen(
+                                                    state = state.search,
+                                                    isCompact = isCompact,
+                                                    onQueryChange = { stateHolder.updateSearchQuery(it) },
+                                                    onSearch = { stateHolder.executeSearch() },
+                                                    onToggleHideUnavailable = { stateHolder.setSearchHideUnavailableResults(it) },
+                                                    onOpenDetail = { preview -> openDetailFromRoot(preview) },
+                                                    contentFocusRequester = searchContentFocusRequester,
+                                                    onMoveUpToTopBar = { requestTopNavFocus() }
+                                                )
+                                            }
+
+                                            TopTab.MY_LIST -> {
+                                                MyListScreen(
+                                                    items = state.home.feed?.myList.orEmpty(),
+                                                    isCompact = isCompact,
+                                                    onOpenDetail = { preview -> openDetailFromRoot(preview) },
+                                                    contentFocusRequester = myListContentFocusRequester,
+                                                    onScrollStateChanged = { myListIsAtTop = it },
+                                                    onMoveUpToTopBar = { requestTopNavFocus() }
+                                                )
+                                            }
+
+                                            TopTab.SETTINGS -> {
+                                                SettingsScreen(
+                                                    activeProfile = activeProfile,
+                                                    settings = state.settings,
+                                                    addonsCount = state.home.feed?.addonsCount ?: 0,
+                                                    isCompact = isCompact,
+                                                    onSetQuality = { stateHolder.setPreferredQuality(it) },
+                                                    onSetLanguage = { stateHolder.setPreferredLanguage(it) },
+                                                    onSetAudioMode = { stateHolder.setPreferredAudioMode(it) },
+                                                    onSetHideUnavailable = { stateHolder.setHideUnavailableContent(it) },
+                                                    onSetKidsHideUnavailable = { stateHolder.setKidsHideUnavailableContent(it) },
+                                                    onClearAvailabilityCache = { stateHolder.clearAvailabilityCache() },
+                                                    onSetAutoSubsFrench = { stateHolder.setAutoSubtitlesFrench(it) },
+                                                    onSetSubtitleStyle = { stateHolder.setSubtitleStyle(it) },
+                                                    onSetTrailerAutoplayMode = { stateHolder.setTrailerAutoplayMode(it) },
+                                                    onSetDolbyVisionPolicy = { stateHolder.setDolbyVisionPolicy(it) },
+                                                    onSetAutoFrameRateMode = { stateHolder.setAutoFrameRateMode(it) },
+                                                    onSetNightModeEnabled = { stateHolder.setNightModeEnabled(it) },
+                                                    onSetParentalPinEnabled = { stateHolder.setParentalPinEnabled(it) },
+                                                    onChangeParentalPin = { stateHolder.setParentalPin(it) },
+                                                    onSwitchProfile = {
+                                                        detailBackStack = emptyList()
+                                                        currentRoute = AppRoute.MAIN_TABS
+                                                        stateHolder.openProfileSwitcher()
+                                                    },
+                                                    onRefreshAddons = {
+                                                        stateHolder.refreshHome(forceRefresh = true)
+                                                        selectedTab = TopTab.HOME
+                                                    },
+                                                    onLogout = {
+                                                        detailBackStack = emptyList()
+                                                        currentRoute = AppRoute.MAIN_TABS
+                                                        selectedTab = TopTab.HOME
+                                                        stateHolder.logout()
+                                                    },
+                                                    currentVersionName = stateHolder.currentAppVersionName,
+                                                    updateState = state.updateState,
+                                                    supportsInAppApkInstall = stateHolder.supportsInAppApkInstall,
+                                                    onSetUpdateSourceUrl = { stateHolder.setUpdateSourceUrl(it) },
+                                                    onCheckForUpdates = { stateHolder.checkForUpdates(silent = false) },
+                                                    onInstallUpdate = { stateHolder.installAvailableUpdate() },
+                                                    csvImportState = state.csvImportState,
+                                                    onImportNetflixCsv = { stateHolder.importNetflixCsv(it) },
+                                                    onCsvPickerError = { stateHolder.reportCsvPickerError(it) },
+                                                    contentFocusRequester = settingsContentFocusRequester,
+                                                    onScrollStateChanged = { settingsIsAtTop = it },
+                                                    onMoveUpToTopBar = { requestTopNavFocus() }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    val hasAppUpdate = state.updateState is AppUpdateState.Available ||
+                                        state.updateState is AppUpdateState.ReadyToInstall
+                                    if (isCompact) {
+                                        MobileHeaderBar(
+                                            activeProfile = activeProfile,
+                                            isPinLocked = isPinLocked,
+                                            onProfileClick = handleProfileClick,
+                                            modifier = Modifier.align(Alignment.TopCenter)
+                                        )
+                                    } else {
+                                        TopNavBar(
+                                            selectedTab = selectedTab,
+                                            visibleTabs = visibleTabs,
+                                            activeProfile = activeProfile,
+                                            isPinLocked = isPinLocked,
+                                            hasAppUpdate = hasAppUpdate,
+                                            onSelectTab = { selectedTab = it },
+                                            onProfileClick = handleProfileClick,
+                                            modifier = Modifier.align(Alignment.TopCenter),
+                                            firstTabFocusRequester = topNavFocusRequester,
+                                            canFocus = topNavCanFocus,
+                                            onFocusStateChanged = { topNavHasFocus = it },
+                                            onMoveDown = {
+                                                val targetRequester = when (selectedTab) {
+                                                    TopTab.HOME -> homeContentFocusRequester
+                                                    TopTab.DISCOVER -> discoverContentFocusRequester
+                                                    TopTab.SEARCH -> searchContentFocusRequester
+                                                    TopTab.MY_LIST -> myListContentFocusRequester
+                                                    TopTab.SETTINGS -> settingsContentFocusRequester
+                                                }
+                                                runCatching { targetRequester.requestFocus() }.isSuccess
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (isCompact) {
+                                    val hasAppUpdate = state.updateState is AppUpdateState.Available ||
+                                        state.updateState is AppUpdateState.ReadyToInstall
+                                    BottomNavBar(
+                                        selectedTab = selectedTab,
+                                        visibleTabs = visibleTabs,
+                                        hasAppUpdate = hasAppUpdate,
+                                        onSelectTab = { selectedTab = it }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
             if (showExitKidsPinModal) {
-                PlatformBackHandler {
-                    showExitKidsPinModal = false
-                    pinError = null
-                }
                 ParentalPinModal(
                     title = "Sortir du profil Kids",
                     subtitle = "Entrez le code PIN à 4 chiffres (1234 par défaut).",
@@ -563,6 +584,28 @@ fun FreeFlixApp(
                     onDismiss = {
                         showExitKidsPinModal = false
                         pinError = null
+                    }
+                )
+            }
+
+            if (state.pendingWatchNextPinRequest != null) {
+                var watchNextPinError by remember(state.pendingWatchNextPinRequest) { mutableStateOf<String?>(null) }
+                ParentalPinModal(
+                    title = "Sortir du profil Kids",
+                    subtitle = "Entrez le code PIN à 4 chiffres pour lancer ce titre.",
+                    errorMessage = watchNextPinError,
+                    isCompact = isCompact,
+                    onCompletePin = { entered ->
+                        if (stateHolder.verifyParentalPin(entered)) {
+                            watchNextPinError = null
+                            stateHolder.approvePendingWatchNextLaunch()
+                        } else {
+                            watchNextPinError = "Code PIN incorrect"
+                        }
+                    },
+                    onDismiss = {
+                        watchNextPinError = null
+                        stateHolder.dismissPendingWatchNextLaunch()
                     }
                 )
             }

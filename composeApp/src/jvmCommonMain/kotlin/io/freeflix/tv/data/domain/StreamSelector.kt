@@ -1,6 +1,7 @@
 package io.freeflix.tv.data.domain
 
 import io.freeflix.tv.data.api.RawAddonStreams
+import io.freeflix.tv.data.model.SeriesTrackPreference
 import io.freeflix.tv.data.model.StreamFetchResult
 import io.freeflix.tv.data.model.StreamItem
 import io.freeflix.tv.data.model.StreamOption
@@ -9,6 +10,12 @@ import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.PreferredQuality
 import java.util.Locale
 import kotlin.math.roundToInt
+
+data class PreferredStreamHint(
+    val url: String? = null,
+    val filename: String? = null,
+    val bingeGroup: String? = null
+)
 
 object StreamSelector {
 
@@ -69,13 +76,98 @@ object StreamSelector {
 
     fun hasHdr10Fallback(rawText: String): Boolean = hdr10Regex.containsMatchIn(rawText)
 
+    fun resolveEffectiveAudioMode(
+        defaultMode: PreferredAudioMode,
+        isOriginalTargetLang: Boolean,
+        savedPref: SeriesTrackPreference?,
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH
+    ): PreferredAudioMode {
+        val savedAudio = savedPref?.audioLanguage?.trim()?.takeIf { it.isNotEmpty() }
+        val savedLabel = savedPref?.audioTrackLabel?.trim()?.takeIf { it.isNotEmpty() }
+        if (savedAudio != null || savedLabel != null) {
+            return if (SubtitleTrackSelector.isLanguageMatch(savedAudio, savedLabel, preferredLanguage)) {
+                PreferredAudioMode.VF
+            } else {
+                if (defaultMode == PreferredAudioMode.ORIGINAL_ONLY) PreferredAudioMode.ORIGINAL_ONLY else PreferredAudioMode.VOSTFR
+            }
+        }
+        when (savedPref?.preferredStreamAudioMode?.trim()?.uppercase(Locale.ROOT)) {
+            "VF" -> return PreferredAudioMode.VF
+            "VOSTFR" -> return PreferredAudioMode.VOSTFR
+        }
+        if (isOriginalTargetLang && defaultMode != PreferredAudioMode.ORIGINAL_ONLY) {
+            return PreferredAudioMode.VF
+        }
+        return defaultMode
+    }
+
+    fun inferStreamAudioModeTag(option: StreamOption): String? {
+        return when (option.languageLabel.trim().uppercase(Locale.ROOT)) {
+            "VF" -> "VF"
+            "VO", "VOSTFR" -> "VOSTFR"
+            else -> null
+        }
+    }
+
+    fun applyChosenStreamPreference(
+        current: SeriesTrackPreference,
+        type: String,
+        option: StreamOption,
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH
+    ): SeriesTrackPreference {
+        val nextFilename = if (type != "series") {
+            option.stream.behaviorHints?.filename?.trim()?.takeIf { it.isNotEmpty() }
+                ?: current.preferredStreamFilename
+        } else {
+            current.preferredStreamFilename
+        }
+        val nextUrl = if (type != "series") {
+            option.stream.url?.trim()?.takeIf { it.isNotEmpty() }
+                ?: current.preferredStreamUrl
+        } else {
+            current.preferredStreamUrl
+        }
+        val nextBinge = option.stream.behaviorHints?.bingeGroup?.trim()?.takeIf { it.isNotEmpty() }
+            ?: current.preferredStreamBingeGroup
+        val inferredMode = inferStreamAudioModeTag(option)
+        val nextStreamAudioMode = inferredMode ?: current.preferredStreamAudioMode
+        val currentMatchesPref = SubtitleTrackSelector.isLanguageMatch(
+            current.audioLanguage,
+            current.audioTrackLabel,
+            preferredLanguage
+        )
+        val hasSavedAudio = !current.audioLanguage.isNullOrBlank() || !current.audioTrackLabel.isNullOrBlank()
+        val (nextAudioLang, nextAudioLabel) = when (inferredMode) {
+            "VF" -> if (hasSavedAudio && !currentMatchesPref) {
+                preferredLanguage.iso639_1 to null
+            } else {
+                current.audioLanguage to current.audioTrackLabel
+            }
+            "VOSTFR" -> if (currentMatchesPref) {
+                null to null
+            } else {
+                current.audioLanguage to current.audioTrackLabel
+            }
+            else -> current.audioLanguage to current.audioTrackLabel
+        }
+        return current.copy(
+            audioLanguage = nextAudioLang,
+            audioTrackLabel = nextAudioLabel,
+            preferredStreamFilename = nextFilename,
+            preferredStreamUrl = nextUrl,
+            preferredStreamBingeGroup = nextBinge,
+            preferredStreamAudioMode = nextStreamAudioMode
+        )
+    }
+
     fun rankStreams(
         rawGroups: List<RawAddonStreams>,
         preferredQuality: PreferredQuality,
         preferredAudioMode: PreferredAudioMode,
         preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH,
         preferredBingeGroup: String? = null,
-        avoidDolbyVision: Boolean = false
+        avoidDolbyVision: Boolean = false,
+        preferredStreamHint: PreferredStreamHint? = null
     ): StreamFetchResult {
         var skippedP2p = 0
         val options = mutableListOf<StreamOption>()
@@ -86,9 +178,6 @@ object StreamSelector {
                     if (!stream.infoHash.isNullOrBlank()) skippedP2p++
                     continue
                 }
-                if (stream.behaviorHints?.notWebReady == true && stream.url.isNullOrBlank()) {
-                    continue
-                }
                 options += scoreStream(
                     stream = stream,
                     addonName = group.addonName,
@@ -96,7 +185,8 @@ object StreamSelector {
                     preferredAudioMode = preferredAudioMode,
                     preferredLanguage = preferredLanguage,
                     preferredBingeGroup = preferredBingeGroup,
-                    avoidDolbyVision = avoidDolbyVision
+                    avoidDolbyVision = avoidDolbyVision,
+                    preferredStreamHint = preferredStreamHint
                 )
             }
         }
@@ -123,7 +213,8 @@ object StreamSelector {
         preferredAudioMode: PreferredAudioMode,
         preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH,
         preferredBingeGroup: String? = null,
-        avoidDolbyVision: Boolean = false
+        avoidDolbyVision: Boolean = false,
+        preferredStreamHint: PreferredStreamHint? = null
     ): StreamOption {
         val rawCombined = listOfNotNull(
             stream.name,
@@ -140,22 +231,39 @@ object StreamSelector {
         if (isCached) score += 120
         if (isUncached) score -= 220
 
+        val hasTsContainerExt = listOfNotNull(
+            stream.title,
+            stream.description,
+            stream.behaviorHints?.filename
+        ).any { part -> StreamAvailabilityFilter.tsContainerExtensionRegex.containsMatchIn(part.trimEnd()) }
         val isBadQuality = badQualityRegex.containsMatchIn(rawCombined) ||
-            (telesyncRegex.containsMatchIn(rawCombined) && !rawCombined.trimEnd().endsWith(".ts", ignoreCase = true))
+            (telesyncRegex.containsMatchIn(rawCombined) && !hasTsContainerExt)
         if (isBadQuality) {
             score -= 500
         }
 
-        val targetBinge = preferredBingeGroup?.trim()?.takeIf { it.isNotEmpty() }
+        val targetBinge = (preferredBingeGroup ?: preferredStreamHint?.bingeGroup)?.trim()?.takeIf { it.isNotEmpty() }
         val streamBinge = stream.behaviorHints?.bingeGroup?.trim()?.takeIf { it.isNotEmpty() }
-        if (targetBinge != null && !isUncached && !isBadQuality && streamBinge == targetBinge) {
-            score += 85
+        if (!isUncached && !isBadQuality) {
+            val hintUrl = preferredStreamHint?.url?.trim()?.takeIf { it.isNotEmpty() }
+            val streamUrl = stream.url?.trim()?.takeIf { it.isNotEmpty() }
+            if (hintUrl != null && streamUrl == hintUrl) {
+                score += 260
+            }
+            val hintFilename = preferredStreamHint?.filename?.trim()?.takeIf { it.isNotEmpty() }
+            val streamFilename = stream.behaviorHints?.filename?.trim()?.takeIf { it.isNotEmpty() }
+            if (hintFilename != null && streamFilename != null && streamFilename.equals(hintFilename, ignoreCase = true)) {
+                score += 240
+            }
+            if (targetBinge != null && streamBinge == targetBinge) {
+                score += 85
+            }
         }
 
         val is4k = text.contains("2160p") || text.contains("4k") || text.contains("uhd")
         val is1080p = text.contains("1080p") || text.contains("fhd")
         val is720p = text.contains("720p")
-        val is480p = text.contains("480p") || text.contains("sd")
+        val is480p = StreamAvailabilityFilter.sdQualityRegex.containsMatchIn(rawCombined)
 
         val qualityLabel = when {
             is4k -> "4K"

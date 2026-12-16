@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 @Serializable
 private data class DesktopSettingsDto(
@@ -188,7 +190,23 @@ class DesktopSettingsStore(
                         nightModeEnabled = next.nightModeEnabled,
                         updateSourceUrl = next.updateSourceUrl
                     )
-                    settingsFile.writeText(StremioJson.instance.encodeToString(dto))
+                    val payload = StremioJson.instance.encodeToString(dto)
+                    val tmpFile = File(settingsFile.parentFile, "${settingsFile.name}.tmp")
+                    tmpFile.writeText(payload)
+                    try {
+                        Files.move(
+                            tmpFile.toPath(),
+                            settingsFile.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (_: Exception) {
+                        Files.move(
+                            tmpFile.toPath(),
+                            settingsFile.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
                 }
             }
         }

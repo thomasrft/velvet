@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
@@ -15,9 +16,12 @@ import java.io.File
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
+import java.nio.channels.SelectionKey
+import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 enum class DesktopPlayerKind(val displayName: String, val supportsIpc: Boolean) {
@@ -266,7 +270,11 @@ object DesktopMediaLauncher {
     }
 }
 
-class MpvIpcClient(private val socketPath: String) {
+class MpvIpcClient(
+    private val socketPath: String,
+    private val ioTimeoutMs: Long = 1_500L
+) {
+    private val nextRequestId = AtomicInteger(1)
 
     fun queryStatus(): MpvPlaybackStatus? {
         val paused = queryProperty("pause")?.jsonPrimitive?.booleanOrNull ?: return null
@@ -326,25 +334,77 @@ class MpvIpcClient(private val socketPath: String) {
     private fun sendAndReadLine(jsonLine: String): String? {
         val socketFile = File(socketPath)
         if (!socketFile.exists()) return null
+        val reqId = nextRequestId.getAndIncrement()
+        val payload = if (jsonLine.startsWith("{")) {
+            """{"request_id":$reqId,${jsonLine.drop(1)}"""
+        } else {
+            jsonLine
+        }
         return runCatching {
             val address = UnixDomainSocketAddress.of(socketPath)
+            val deadlineMs = System.currentTimeMillis() + ioTimeoutMs
             SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
-                channel.connect(address)
-                val outBytes = "$jsonLine\n".toByteArray(StandardCharsets.UTF_8)
-                channel.write(ByteBuffer.wrap(outBytes))
-
-                val buf = ByteBuffer.allocate(4096)
-                val sb = StringBuilder()
-                while (channel.read(buf) > 0) {
-                    buf.flip()
-                    sb.append(StandardCharsets.UTF_8.decode(buf).toString())
-                    buf.clear()
-                    val idx = sb.indexOf("\n")
-                    if (idx >= 0) {
-                        return@use sb.substring(0, idx)
+                channel.configureBlocking(false)
+                Selector.open().use { selector ->
+                    if (!channel.connect(address)) {
+                        val key = channel.register(selector, SelectionKey.OP_CONNECT)
+                        while (!channel.finishConnect()) {
+                            val remaining = deadlineMs - System.currentTimeMillis()
+                            if (remaining <= 0L) return@runCatching null
+                            selector.select(remaining)
+                            if (!key.isValid) return@runCatching null
+                        }
+                        key.cancel()
+                        selector.selectNow()
                     }
+
+                    val outBuffer = ByteBuffer.wrap("$payload\n".toByteArray(StandardCharsets.UTF_8))
+                    if (outBuffer.hasRemaining()) {
+                        val writeKey = channel.register(selector, SelectionKey.OP_WRITE)
+                        while (outBuffer.hasRemaining()) {
+                            channel.write(outBuffer)
+                            if (!outBuffer.hasRemaining()) break
+                            val remaining = deadlineMs - System.currentTimeMillis()
+                            if (remaining <= 0L) return@runCatching null
+                            selector.select(remaining)
+                            if (!writeKey.isValid) return@runCatching null
+                        }
+                        writeKey.cancel()
+                        selector.selectNow()
+                    }
+
+                    val readKey = channel.register(selector, SelectionKey.OP_READ)
+                    val buf = ByteBuffer.allocate(4096)
+                    val sb = StringBuilder()
+                    while (true) {
+                        val remaining = deadlineMs - System.currentTimeMillis()
+                        if (remaining <= 0L) return@runCatching null
+                        selector.select(remaining)
+                        if (!readKey.isValid) return@runCatching null
+                        val n = channel.read(buf)
+                        if (n < 0) return@runCatching null
+                        if (n == 0) continue
+                        buf.flip()
+                        sb.append(StandardCharsets.UTF_8.decode(buf).toString())
+                        buf.clear()
+
+                        while (true) {
+                            val nl = sb.indexOf("\n")
+                            if (nl < 0) break
+                            val line = sb.substring(0, nl).trim()
+                            sb.delete(0, nl + 1)
+                            if (line.isEmpty()) continue
+                            val parsedId = runCatching {
+                                StremioJson.instance.parseToJsonElement(line)
+                                    .jsonObject["request_id"]?.jsonPrimitive?.intOrNull
+                            }.getOrNull()
+                            if (parsedId == reqId) {
+                                return@runCatching line
+                            }
+                        }
+                    }
+                    null
                 }
-                sb.toString().takeIf { it.isNotBlank() }
             }
         }.getOrNull()
     }

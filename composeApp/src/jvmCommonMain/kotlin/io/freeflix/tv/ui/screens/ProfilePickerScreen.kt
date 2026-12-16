@@ -3,6 +3,7 @@ package io.freeflix.tv.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +48,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -548,9 +556,13 @@ fun ParentalPinModal(
 ) {
     var pin by remember { mutableStateOf("") }
     val firstKeyRequester = remember { FocusRequester() }
+    var backPressed by remember { mutableStateOf(false) }
+
+    PlatformBackHandler(enabled = true) { onDismiss() }
 
     LaunchedEffect(Unit) {
         if (!isCompact) {
+            withFrameNanos {}
             runCatching { firstKeyRequester.requestFocus() }
         }
     }
@@ -574,7 +586,28 @@ fun ParentalPinModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.86f)),
+            .onPreviewKeyEvent { event ->
+                val isBackKey = event.key == Key.Back ||
+                    event.key == Key.Escape ||
+                    event.key == Key.ButtonB
+                if (!isBackKey) return@onPreviewKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        backPressed = true
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        if (backPressed) {
+                            backPressed = false
+                            onDismiss()
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+            .background(Color.Black.copy(alpha = 0.86f))
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -582,6 +615,7 @@ fun ParentalPinModal(
                 .width(if (isCompact) 320.dp else 390.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(FreeFlixColors.Surface)
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)

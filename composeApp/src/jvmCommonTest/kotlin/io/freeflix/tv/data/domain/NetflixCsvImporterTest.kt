@@ -1,9 +1,11 @@
 package io.freeflix.tv.data.domain
 
 import io.freeflix.tv.data.model.EpisodeVideo
+import io.freeflix.tv.data.model.MetaPreview
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NetflixCsvImporterTest {
@@ -77,5 +79,63 @@ class NetflixCsvImporterTest {
 
         val matched = NetflixCsvImporter.matchEpisodes(parsed, episodes)
         assertEquals(listOf("tt1:1:1", "tt1:1:3"), matched.map { it.id })
+    }
+
+    @Test
+    fun `parses lowercase French episode markers and uppercase mini-serie case-insensitively`() {
+        val grouped = NetflixCsvImporter.parseAndGroup(
+            """
+                Title,Date
+                "Chernobyl: MINI-SÉRIE: Vichnaya Pamyat","01/05/24"
+                "Dark: saison 2: épisode 3","02/05/24"
+            """.trimIndent()
+        )
+        assertEquals(2, grouped.size)
+        assertEquals("Chernobyl", grouped[0].displayTitle)
+        assertEquals(1, grouped[0].entries.single().season)
+        assertEquals("Vichnaya Pamyat", grouped[0].entries.single().episodeTitle)
+
+        assertEquals("Dark", grouped[1].displayTitle)
+        assertEquals(2, grouped[1].entries.single().season)
+        assertEquals(3, grouped[1].entries.single().episodeNumberHint)
+    }
+
+    @Test
+    fun `matchEpisodes avoids substring false positives and season mismatches`() {
+        val episodes = listOf(
+            EpisodeVideo(id = "tt1:1:1", title = "Épisode 1", season = 1, episode = 1),
+            EpisodeVideo(id = "tt1:1:10", title = "Fin", season = 1, episode = 10)
+        )
+        val parsed = listOf(
+            NetflixCsvImporter.parseEntry("Show: Season 2: Épisode 1")!!,
+            NetflixCsvImporter.parseEntry("Show: Season 1: Episode 1: Pilot")!!
+        )
+        val matchedWrongSeason = NetflixCsvImporter.matchEpisodes(listOf(parsed[0]), episodes)
+        assertTrue(matchedWrongSeason.isEmpty())
+
+        // "Episode 1: Pilot" with hint=1 must match ep 1, whereas plain phrase check must not let ep 1 match ep 10
+        val matchedRightSeason = NetflixCsvImporter.matchEpisodes(listOf(parsed[1]), episodes)
+        assertEquals(listOf("tt1:1:1"), matchedRightSeason.map { it.id })
+
+        val phraseOnly = listOf(
+            NetflixCsvImporter.parseEntry("Show: Season 1: Épisode 10")!!
+        )
+        val ep1Only = listOf(EpisodeVideo(id = "tt1:1:1", title = "Épisode 1", season = 1, episode = 1))
+        assertTrue(NetflixCsvImporter.matchEpisodes(phraseOnly, ep1Only).isEmpty())
+    }
+
+    @Test
+    fun `findBestTitleMatch strips articles and rejects unrelated candidates`() {
+        val candidates = listOf(
+            MetaPreview(id = "tt1", type = "movie", name = "Other Movie"),
+            MetaPreview(id = "tt2", type = "movie", name = "The Matrix"),
+            MetaPreview(id = "tt3", type = "movie", name = "Le Fabuleux Destin d'Amélie Poulain")
+        )
+        assertEquals("tt2", NetflixCsvImporter.findBestTitleMatch("Matrix", candidates)?.id)
+        assertEquals(
+            "tt3",
+            NetflixCsvImporter.findBestTitleMatch("Le Fabuleux Destin d'Amelie Poulain", candidates)?.id
+        )
+        assertNull(NetflixCsvImporter.findBestTitleMatch("Completely Different Film", candidates))
     }
 }

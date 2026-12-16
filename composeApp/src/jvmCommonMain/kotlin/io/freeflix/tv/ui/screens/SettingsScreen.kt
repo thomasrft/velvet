@@ -1,6 +1,7 @@
 package io.freeflix.tv.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -83,7 +85,7 @@ fun SettingsScreen(
     onSwitchProfile: () -> Unit,
     onRefreshAddons: () -> Unit,
     onLogout: () -> Unit,
-    currentVersionName: String = "1.1.0",
+    currentVersionName: String = "1.3.0",
     updateState: AppUpdateState = AppUpdateState.Idle,
     supportsInAppApkInstall: Boolean = false,
     onSetUpdateSourceUrl: (String) -> Unit = {},
@@ -609,7 +611,6 @@ fun SettingsScreen(
         }
 
         if (showChangePinModal) {
-            PlatformBackHandler { showChangePinModal = false }
             ParentalPinModal(
                 title = "Nouveau code PIN",
                 subtitle = "Entrez un nouveau code à 4 chiffres pour le profil Kids.",
@@ -625,7 +626,6 @@ fun SettingsScreen(
         }
 
         if (showUpdateSourceModal) {
-            PlatformBackHandler { showUpdateSourceModal = false }
             UpdateSourceModal(
                 initialUrl = settings.updateSourceUrl,
                 isCompact = isCompact,
@@ -647,10 +647,35 @@ private fun UpdateSourceModal(
     onDismiss: () -> Unit
 ) {
     var draft by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var backPressed by remember { mutableStateOf(false) }
+
+    PlatformBackHandler(enabled = true) { onDismiss() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.86f)),
+            .onPreviewKeyEvent { event ->
+                val isBackKey = event.key == Key.Back ||
+                    event.key == Key.Escape ||
+                    event.key == Key.ButtonB
+                if (!isBackKey) return@onPreviewKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        backPressed = true
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        if (backPressed) {
+                            backPressed = false
+                            onDismiss()
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+            .background(Color.Black.copy(alpha = 0.86f))
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -658,6 +683,7 @@ private fun UpdateSourceModal(
                 .width(if (isCompact) 340.dp else 540.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(FreeFlixColors.Surface)
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {

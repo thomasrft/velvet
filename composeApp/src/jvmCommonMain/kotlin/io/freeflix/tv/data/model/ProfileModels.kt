@@ -52,9 +52,14 @@ object DefaultProfiles {
 @Serializable
 data class SeriesTrackPreference(
     val audioLanguage: String? = null,
+    val audioTrackLabel: String? = null,
     val subtitlesDisabled: Boolean? = null,
     val subtitleLanguage: String? = null,
-    val subtitleOffsetMs: Long = 0L
+    val subtitleOffsetMs: Long = 0L,
+    val preferredStreamFilename: String? = null,
+    val preferredStreamBingeGroup: String? = null,
+    val preferredStreamUrl: String? = null,
+    val preferredStreamAudioMode: String? = null
 )
 
 @Serializable

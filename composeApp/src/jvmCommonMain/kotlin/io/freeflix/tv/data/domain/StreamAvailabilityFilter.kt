@@ -60,6 +60,16 @@ object StreamAvailabilityFilter {
         RegexOption.IGNORE_CASE
     )
 
+    internal val tsContainerExtensionRegex = Regex(
+        """\.ts(?=\r?\n|$)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    internal val sdQualityRegex = Regex(
+        """(?<![a-z0-9])(480p|sd|sdtv)(?![a-z0-9])""",
+        RegexOption.IGNORE_CASE
+    )
+
     internal val vostfrRegex = Regex(
         """(?<![a-z0-9])(vostfr|subfrench|subfr)(?![a-z0-9])""",
         RegexOption.IGNORE_CASE
@@ -72,8 +82,7 @@ object StreamAvailabilityFilter {
     )
 
     internal val frenchDubWordRegex = Regex(
-        """(?<![a-z0-9])(truefrench|vff|vfq|vfi|vf2|vfb|french|français|francais|vf)(?![a-z0-9])|[\[(|/]fr[\])|/]""",
-        RegexOption.IGNORE_CASE
+        """(?iu)(?<![a-z0-9])(truefrench|vff|vfq|vfi|vf2|vfb|french|français|francais|vf)(?![a-z0-9])|[\[(|/]fr[\])|/]"""
     )
 
     internal val englishRegex = Regex(
@@ -95,15 +104,20 @@ object StreamAvailabilityFilter {
         ).joinToString(" ")
         val text = " ${rawCombined.lowercase(Locale.ROOT)} "
 
+        val hasTsContainerExt = listOfNotNull(
+            stream.title,
+            stream.description,
+            stream.behaviorHints?.filename
+        ).any { part -> tsContainerExtensionRegex.containsMatchIn(part.trimEnd()) }
         val isUncached = uncachedMarkers.any { text.contains(it) }
         val isBadQuality = badQualityRegex.containsMatchIn(rawCombined) ||
-            (telesyncRegex.containsMatchIn(rawCombined) && !rawCombined.trimEnd().endsWith(".ts", ignoreCase = true))
+            (telesyncRegex.containsMatchIn(rawCombined) && !hasTsContainerExt)
 
         val quality = when {
             text.contains("2160p") || text.contains("4k") || text.contains("uhd") -> StreamQualityTier.UHD_4K
             text.contains("1080p") || text.contains("fhd") -> StreamQualityTier.HD_1080P
             text.contains("720p") -> StreamQualityTier.HD_720P
-            text.contains("480p") || text.contains("sd") -> StreamQualityTier.SD
+            sdQualityRegex.containsMatchIn(rawCombined) -> StreamQualityTier.SD
             else -> StreamQualityTier.UNKNOWN
         }
 
@@ -137,7 +151,6 @@ object StreamAvailabilityFilter {
         for (group in rawGroups) {
             for (stream in group.streams) {
                 if (!stream.isHttpPlayable) continue
-                if (stream.behaviorHints?.notWebReady == true && stream.url.isNullOrBlank()) continue
                 caps += extractCapability(stream)
             }
         }

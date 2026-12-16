@@ -17,6 +17,7 @@ class WatchNextMapperTest {
     @Test
     fun `fromLibraryItems filters short or completed items, sorts newest first, and caps at 10`() {
         val items = buildList {
+            // Too short (< 15s) -> excluded
             add(
                 LibraryItem(
                     id = "tt_short",
@@ -25,6 +26,7 @@ class WatchNextMapperTest {
                     state = LibraryState(timeOffset = 10_000L, duration = 6_000_000L)
                 )
             )
+            // Already completed (>= 94%) -> excluded
             add(
                 LibraryItem(
                     id = "tt_done",
@@ -33,6 +35,7 @@ class WatchNextMapperTest {
                     state = LibraryState(timeOffset = 950_000L, duration = 1_000_000L)
                 )
             )
+            // Removed -> excluded
             add(
                 LibraryItem(
                     id = "tt_removed",
@@ -42,6 +45,7 @@ class WatchNextMapperTest {
                     state = LibraryState(timeOffset = 200_000L, duration = 1_000_000L)
                 )
             )
+            // 12 valid items with ascending timestamps
             for (i in 1..12) {
                 val day = i.toString().padStart(2, '0')
                 add(
@@ -66,11 +70,13 @@ class WatchNextMapperTest {
 
         val entries = WatchNextMapper.fromLibraryItems(DefaultProfiles.PRIMARY, items, nowMs = 999_999L)
         assertEquals(10, entries.size)
+        // Newest (tt_12) must be first, falling back to poster when background is null
         assertEquals("tt_12", entries.first().itemId)
         assertFalse(entries.first().isBackdropArtwork)
         assertEquals("https://img/12/poster.jpg", entries.first().artworkUrl)
         assertEquals("S1 · E3 — Reprendre sur Velvet", entries.first().description)
 
+        // Second item (tt_11) has backdrop 16:9
         assertEquals("tt_11", entries[1].itemId)
         assertTrue(entries[1].isBackdropArtwork)
         assertEquals("https://img/11/bg.jpg", entries[1].artworkUrl)

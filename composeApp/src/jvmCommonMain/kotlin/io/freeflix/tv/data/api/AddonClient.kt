@@ -4,6 +4,7 @@ import io.freeflix.tv.data.domain.StreamAvailabilityFilter
 import io.freeflix.tv.data.domain.StreamLanguageTag
 import io.freeflix.tv.data.domain.StreamQualityTier
 import io.freeflix.tv.data.domain.StreamingPlatform
+import io.freeflix.tv.data.domain.SubtitleTrackSelector
 import io.freeflix.tv.data.model.CatalogDefinition
 import io.freeflix.tv.data.model.CatalogResponse
 import io.freeflix.tv.data.model.InstalledAddon
@@ -98,8 +99,8 @@ class AddonClient(
             "$base/catalog/${catalog.type}/${catalog.id}.json"
         }
 
-        runCatching {
-            val body = getString(url) ?: return@runCatching emptyList()
+        suspendRunCatching {
+            val body = getString(url) ?: return@suspendRunCatching emptyList()
             json.decodeFromString<CatalogResponse>(body).metas
         }.getOrDefault(emptyList())
     }
@@ -115,8 +116,8 @@ class AddonClient(
         } else {
             "https://v3-cinemeta.strem.io/catalog/$type/$catalogId.json"
         }
-        runCatching {
-            val body = getString(url) ?: return@runCatching emptyList()
+        suspendRunCatching {
+            val body = getString(url) ?: return@suspendRunCatching emptyList()
             json.decodeFromString<CatalogResponse>(body).metas
         }.getOrDefault(emptyList())
     }
@@ -129,8 +130,8 @@ class AddonClient(
         if (trimmed.isEmpty()) return@withContext emptyList()
         val encoded = encodePathSegment(trimmed)
         val url = "https://v3-cinemeta.strem.io/catalog/$type/top/search=$encoded.json"
-        runCatching {
-            val body = getString(url) ?: return@runCatching emptyList()
+        suspendRunCatching {
+            val body = getString(url) ?: return@suspendRunCatching emptyList()
             json.decodeFromString<CatalogResponse>(body).metas
         }.getOrDefault(emptyList())
     }
@@ -152,8 +153,8 @@ class AddonClient(
         }
 
         val url = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/catalog/$type/${platform.catalogId}.json"
-        val loaded = runCatching {
-            val body = getString(url) ?: return@runCatching emptyList()
+        val loaded = suspendRunCatching {
+            val body = getString(url) ?: return@suspendRunCatching emptyList()
             json.decodeFromString<CatalogResponse>(body).metas
                 .map { if (it.type.isBlank()) it.copy(type = type) else it }
         }.getOrDefault(emptyList())
@@ -210,8 +211,8 @@ class AddonClient(
             val base = addon.baseUrl
             if (base.isBlank()) continue
             val encodedId = encodePathSegment(id)
-            val detail = runCatching {
-                val body = getString("$base/meta/$type/$encodedId.json") ?: return@runCatching null
+            val detail = suspendRunCatching {
+                val body = getString("$base/meta/$type/$encodedId.json") ?: return@suspendRunCatching null
                 json.decodeFromString<MetaResponse>(body).meta
             }.getOrNull()
             if (detail != null && detail.name.isNotBlank()) {
@@ -239,9 +240,9 @@ class AddonClient(
 
     private suspend fun fetchCinemetaMeta(type: String, id: String): MetaDetail? {
         val encodedId = encodePathSegment(id)
-        return runCatching {
+        return suspendRunCatching {
             val body = getString("https://v3-cinemeta.strem.io/meta/$type/$encodedId.json")
-                ?: return@runCatching null
+                ?: return@suspendRunCatching null
             json.decodeFromString<MetaResponse>(body).meta
         }.getOrNull()
     }
@@ -273,7 +274,7 @@ class AddonClient(
                     var bestStreams: List<StreamItem> = emptyList()
                     for (candidateId in supportedIds) {
                         val encodedId = encodePathSegment(candidateId)
-                        val body = runCatching {
+                        val body = suspendRunCatching {
                             getString("$base/stream/$type/$encodedId.json")
                         }.getOrNull() ?: continue
                         val parsed = parseStreamsLenient(body, json)
@@ -335,10 +336,10 @@ class AddonClient(
         val channel = Channel<AddonProbeOutcome?>(Channel.UNLIMITED)
         val jobs = addonsWithCandidates.map { (addon, supportedIds) ->
             launch(Dispatchers.IO) {
-                val outcome = runCatching {
+                val outcome = suspendRunCatching {
                     val addonName = addon.manifest.name.ifBlank { addon.manifest.id }
                     val base = addon.baseUrl
-                    if (base.isBlank()) return@runCatching null
+                    if (base.isBlank()) return@suspendRunCatching null
 
                     var bestStreams: List<StreamItem> = emptyList()
                     var addonSucceeded = false
@@ -447,7 +448,7 @@ class AddonClient(
                 val base = addon.baseUrl
                 if (base.isBlank()) return@async emptyList()
                 withTimeoutOrNull(5_000L) {
-                    runCatching {
+                    suspendRunCatching {
                         val primaryUrl = buildSubtitlesUrl(
                             baseUrl = base,
                             type = type,
@@ -568,12 +569,8 @@ class AddonClient(
             }
         }
 
-        fun isFrenchLanguage(raw: String): Boolean {
-            val lower = raw.trim().lowercase()
-            return lower == "fre" || lower == "fra" || lower == "fr" ||
-                lower.startsWith("fr-") || lower.startsWith("fr_") ||
-                lower.contains("french") || lower.contains("français") || lower.contains("francais")
-        }
+        fun isFrenchLanguage(raw: String): Boolean =
+            SubtitleTrackSelector.isFrenchLanguage(raw)
 
         fun formatLangLabel(raw: String): String {
             return when (val lower = raw.trim().lowercase()) {

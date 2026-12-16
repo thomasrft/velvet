@@ -7,8 +7,11 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import io.freeflix.tv.data.api.APP_VERSION_CODE
+import io.freeflix.tv.data.api.APP_VERSION_NAME
 import io.freeflix.tv.data.api.AppUpdateInfo
 import io.freeflix.tv.data.api.PlatformAppUpdater
+import io.freeflix.tv.data.api.suspendRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -28,10 +31,10 @@ class AndroidAppUpdater(
     }
 
     override val currentVersionName: String
-        get() = pkgInfo?.versionName?.takeIf { it.isNotBlank() } ?: "1.1.0"
+        get() = pkgInfo?.versionName?.takeIf { it.isNotBlank() } ?: APP_VERSION_NAME
 
     override val currentVersionCode: Int
-        get() = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 2
+        get() = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: APP_VERSION_CODE
 
     override val supportsInAppApkInstall: Boolean = true
 
@@ -42,7 +45,7 @@ class AndroidAppUpdater(
         val apkUrl = info.apkDownloadUrl?.takeIf { it.isNotBlank() }
             ?: return@withContext Result.failure(IllegalStateException("Aucun fichier APK trouvé dans cette version."))
 
-        runCatching {
+        suspendRunCatching {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val safeVer = info.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_")
             val targetFile = File(updatesDir, "velvet-$safeVer.apk")

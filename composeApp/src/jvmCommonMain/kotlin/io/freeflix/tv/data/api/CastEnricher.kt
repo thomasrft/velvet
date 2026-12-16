@@ -114,15 +114,15 @@ class CastEnricher(
             parseWikipediaThumbnailJson(body, json)
         }
 
-    private fun getString(url: String): String? {
+    private suspend fun getString(url: String): String? {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Velvet/1.0 (Open-Source Stremio Client)")
+            .header("User-Agent", "FreeFlixTV/1.0 (Google TV Stremio Client)")
             .header("Accept", "application/json")
             .get()
             .build()
-        return runCatching {
-            httpClient.newCall(request).execute().use { response ->
+        return suspendRunCatching {
+            httpClient.executeCancellable(request).use { response ->
                 if (!response.isSuccessful) return@use null
                 response.body?.string()
             }

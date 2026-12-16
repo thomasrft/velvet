@@ -6,10 +6,15 @@ import io.freeflix.tv.data.api.LinkPollState
 import io.freeflix.tv.data.api.SkipSegment
 import io.freeflix.tv.data.api.SkipSegmentClient
 import io.freeflix.tv.data.api.StremioApiClient
+import io.freeflix.tv.data.api.suspendRunCatching
+import io.freeflix.tv.data.domain.AvailabilityScanSnapshot
 import io.freeflix.tv.data.domain.CsvImportProgress
 import io.freeflix.tv.data.domain.CsvImportSummary
+import io.freeflix.tv.data.domain.HomeFeedCatalogBuilder
+import io.freeflix.tv.data.domain.HomeRowDraft
+import io.freeflix.tv.data.domain.HomeRowStyle
 import io.freeflix.tv.data.domain.KidsContentFilter
-import io.freeflix.tv.data.domain.NetflixCsvImporter
+import io.freeflix.tv.data.domain.PreferredStreamHint
 import io.freeflix.tv.data.domain.RecommendationEngine
 import io.freeflix.tv.data.domain.StreamAvailabilityFilter
 import io.freeflix.tv.data.domain.StreamAvailabilityService
@@ -27,8 +32,7 @@ import io.freeflix.tv.data.model.LinkCodeResult
 import io.freeflix.tv.data.model.MetaDetail
 import io.freeflix.tv.data.model.MetaPreview
 import io.freeflix.tv.data.model.SeriesTrackPreference
-import io.freeflix.tv.data.model.StreamFetchResult
-import io.freeflix.tv.data.model.SubtitleOption
+import io.freeflix.tv.data.model.StreamOption
 import io.freeflix.tv.data.model.UserProfile
 import io.freeflix.tv.data.prefs.AutoFrameRateMode
 import io.freeflix.tv.data.prefs.DolbyVisionPolicy
@@ -47,119 +51,16 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-
-data class CatalogRowData(
-    val key: String,
-    val title: String,
-    val items: List<MetaPreview>
-)
-
-data class HomeFeedData(
-    val hero: MetaPreview?,
-    val continueWatching: List<LibraryItem>,
-    val myList: List<LibraryItem>,
-    val catalogRows: List<CatalogRowData>,
-    val addonsCount: Int,
-    val heroTrailerIds: List<String> = emptyList(),
-    val platformBadges: Map<String, String> = emptyMap()
-)
-
-data class DiscoverFeedData(
-    val topMovies: List<MetaPreview>,
-    val topSeries: List<MetaPreview>,
-    val newReleasesMovies: List<MetaPreview>,
-    val newReleasesSeries: List<MetaPreview>,
-    val forYouTitle: String,
-    val forYouItems: List<MetaPreview>,
-    val genreSpotlights: List<CatalogRowData>,
-    val topRatedMovies: List<MetaPreview>,
-    val topRatedSeries: List<MetaPreview>,
-    val currentYear: Int,
-    val platformTrendingMovies: List<MetaPreview> = emptyList(),
-    val platformTrendingSeries: List<MetaPreview> = emptyList(),
-    val platformBadges: Map<String, String> = emptyMap()
-)
-
-data class ResolvedPlaybackTarget(
-    val itemId: String,
-    val type: String,
-    val title: String,
-    val subtitle: String?,
-    val posterUrl: String?,
-    val backdropUrl: String?,
-    val videoId: String,
-    val season: Int,
-    val episode: Int,
-    val resumeOffsetMs: Long,
-    val streams: StreamFetchResult,
-    val subtitles: List<SubtitleOption>,
-    val episodes: List<EpisodeVideo>,
-    val cast: List<CastMember> = emptyList(),
-    val directors: List<String> = emptyList(),
-    val isFrenchOriginal: Boolean = false,
-    val isOriginalPreferredLanguage: Boolean = isFrenchOriginal,
-    val canonicalImdbId: String? = null,
-    val skipSegments: List<SkipSegment> = emptyList()
-)
-
-data class AvailabilityScanProgress(
-    val checkedCount: Int,
-    val totalCount: Int,
-    val matchedCount: Int,
-    val filterLabel: String
-)
-
-data class HomeFeedEmission(
-    val feed: HomeFeedData,
-    val scanProgress: AvailabilityScanProgress? = null,
-    val activeFilterLabel: String? = null
-)
-
-data class DiscoverFeedEmission(
-    val feed: DiscoverFeedData,
-    val scanProgress: AvailabilityScanProgress? = null,
-    val activeFilterLabel: String? = null
-)
-
-data class GenreDiscoverEmission(
-    val movies: List<MetaPreview>,
-    val series: List<MetaPreview>,
-    val scanProgress: AvailabilityScanProgress? = null,
-    val activeFilterLabel: String? = null
-)
-
-data class PlatformDiscoverEmission(
-    val movies: List<MetaPreview>,
-    val series: List<MetaPreview>,
-    val scanProgress: AvailabilityScanProgress? = null,
-    val activeFilterLabel: String? = null
-)
-
-data class SearchEmission(
-    val movies: List<MetaPreview>,
-    val series: List<MetaPreview>,
-    val rawMovies: List<MetaPreview> = movies,
-    val rawSeries: List<MetaPreview> = series,
-    val verifiedAvailableKeys: Set<String> = emptySet(),
-    val verifiedUnavailableKeys: Set<String> = emptySet(),
-    val scanProgress: AvailabilityScanProgress? = null,
-    val activeFilterLabel: String? = null,
-    val hiddenByFilterCount: Int = 0
-)
-
-data class SimilarTitlesEmission(
-    val items: List<MetaPreview>,
-    val scanProgress: AvailabilityScanProgress? = null
-)
 
 class FreeFlixRepository(
     private val preferences: SettingsStore,
@@ -176,6 +77,11 @@ class FreeFlixRepository(
         },
         cache = availabilityCache
     )
+    private val netflixImporter = NetflixHistoryImporter(
+        preferences = preferences,
+        stremioApi = stremioApi,
+        addonClient = addonClient
+    )
     @Volatile
     private var latestSettings: UserSettings = UserSettings()
 
@@ -184,6 +90,11 @@ class FreeFlixRepository(
 
     @Volatile
     private var cachedAddons: List<InstalledAddon> = emptyList()
+
+    private val cloudLibraryMutex = Mutex()
+
+    @Volatile
+    private var cloudLibraryLoaded: Boolean = false
 
     @Volatile
     private var cachedCloudLibrary: List<LibraryItem> = emptyList()
@@ -208,9 +119,21 @@ class FreeFlixRepository(
 
     suspend fun logout() {
         cachedAddons = emptyList()
-        cachedCloudLibrary = emptyList()
+        cloudLibraryMutex.withLock {
+            cachedCloudLibrary = emptyList()
+            cloudLibraryLoaded = false
+        }
         addonClient.clearMetaCache()
         preferences.clearSession()
+    }
+
+    private suspend fun ensureCloudLibraryLoadedLocked(authKey: String) {
+        if (cloudLibraryLoaded) return
+        suspendRunCatching { stremioApi.getLibraryItems(authKey) }
+            .onSuccess { items ->
+                cachedCloudLibrary = items
+                cloudLibraryLoaded = true
+            }
     }
 
     suspend fun updateProfileQuality(profile: UserProfile, quality: PreferredQuality) {
@@ -258,8 +181,6 @@ class FreeFlixRepository(
         addonClient.clearMetaCache()
     }
 
-    fun availabilityCacheCount(): Int = availabilityService.cachedCount()
-
     suspend fun updateProfileSubtitleStyle(profile: UserProfile, style: SubtitleStyleConfig) {
         preferences.updateProfileData(profile) { it.copy(subtitleStyle = style) }
         if (profile.syncWithStremioCloud) {
@@ -275,16 +196,6 @@ class FreeFlixRepository(
 
     suspend fun updateParentalPinEnabled(enabled: Boolean) {
         preferences.setParentalPinEnabled(enabled)
-        latestSettings = preferences.current()
-    }
-
-    suspend fun updateTrailerAutoplayMode(mode: TrailerAutoplayMode) {
-        preferences.setTrailerAutoplayMode(mode)
-        latestSettings = preferences.current()
-    }
-
-    suspend fun saveProfiles(profiles: List<UserProfile>) {
-        preferences.saveProfiles(profiles)
         latestSettings = preferences.current()
     }
 
@@ -306,6 +217,28 @@ class FreeFlixRepository(
     suspend fun updateUpdateSourceUrl(url: String) {
         preferences.setUpdateSourceUrl(url)
         latestSettings = preferences.current()
+    }
+
+    suspend fun updateTrailerAutoplayMode(mode: TrailerAutoplayMode) {
+        preferences.setTrailerAutoplayMode(mode)
+        latestSettings = preferences.current()
+    }
+
+    suspend fun saveProfiles(profiles: List<UserProfile>) {
+        preferences.saveProfiles(profiles)
+        latestSettings = preferences.current()
+    }
+
+    suspend fun recordChosenStreamSource(
+        profile: UserProfile,
+        itemId: String,
+        type: String,
+        option: StreamOption
+    ) {
+        val prefLang = currentSettings().forProfile(profile).preferredLanguage
+        updateSeriesTrackPreference(profile, itemId) { current ->
+            StreamSelector.applyChosenStreamPreference(current, type, option, prefLang)
+        }
     }
 
     suspend fun updateSeriesTrackPreference(
@@ -331,10 +264,18 @@ class FreeFlixRepository(
         latestSettings = preferences.current()
     }
 
-    suspend fun loadHomeFeed(
-        profile: UserProfile,
-        forceRefresh: Boolean = false
-    ): HomeFeedData = observeHomeFeed(profile, forceRefresh).last().feed
+    fun currentHomeLibrarySnapshot(profile: UserProfile): Pair<List<LibraryItem>, List<LibraryItem>> {
+        val eff = latestSettings.forProfile(profile)
+        return if (profile.syncWithStremioCloud) {
+            val active = cachedCloudLibrary.filter { !it.removed }
+            filterContinueWatching(active) to active
+                .filter { !it.temp }
+                .sortedByDescending { it.mtime ?: it.ctime ?: "" }
+        } else {
+            filterContinueWatching(eff.watchProgress) to
+                eff.myList.sortedByDescending { it.mtime ?: it.ctime ?: "" }
+        }
+    }
 
     fun observeHomeFeed(
         profile: UserProfile,
@@ -351,88 +292,285 @@ class FreeFlixRepository(
 
         val shouldFilter = eff.hideUnavailableContent && availabilityService.hasStreamAddons(cachedAddons)
         val rawRowLimit = if (shouldFilter) 40 else 24
+        val cal = Calendar.getInstance()
+        val currentYear = cal.get(Calendar.YEAR)
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
 
         if (profile.isKids) {
             val (loaded, platformPools) = coroutineScope {
                 val platformPoolsDef = async { fetchPlatformPools(profile) }
-                val famMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top", "Family") }.orEmpty() }
-                val animMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top", "Animation") }.orEmpty() }
-                val famSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "top", "Family") }.orEmpty() }
-                val animSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "top", "Animation") }.orEmpty() }
+                val famMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "top", "Family") }.orEmpty() }
+                val animMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "top", "Animation") }.orEmpty() }
+                val famSeriesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("series", "top", "Family") }.orEmpty() }
+                val animSeriesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("series", "top", "Animation") }.orEmpty() }
+                val newMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "year", currentYear.toString()) }.orEmpty() }
+                val newSeriesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("series", "year", currentYear.toString()) }.orEmpty() }
+                val advMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "top", "Adventure") }.orEmpty() }
+                val fanMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "top", "Fantasy") }.orEmpty() }
 
                 val famMovies = famMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) }.take(rawRowLimit)
                 val animMovies = animMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) }.take(rawRowLimit)
                 val famSeries = famSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) }.take(rawRowLimit)
                 val animSeries = animSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) }.take(rawRowLimit)
+                val newKids = interleaveMoviesAndSeries(
+                    newMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestBackdropUrl.isNullOrBlank() },
+                    newSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestBackdropUrl.isNullOrBlank() }
+                ).take(rawRowLimit)
+                val advMagic = interleaveMoviesAndSeries(
+                    advMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestBackdropUrl.isNullOrBlank() },
+                    fanMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestBackdropUrl.isNullOrBlank() }
+                ).take(rawRowLimit)
+                val top10Kids = interleaveMoviesAndSeries(animMovies, animSeries).take(if (shouldFilter) 24 else 10)
 
-                val rows = buildList {
-                    if (animMovies.isNotEmpty()) add(CatalogRowData("kids_anim_movies", "Films d'animation", animMovies))
-                    if (famMovies.isNotEmpty()) add(CatalogRowData("kids_fam_movies", "Films en famille", famMovies))
-                    if (animSeries.isNotEmpty()) add(CatalogRowData("kids_anim_series", "Dessins animés", animSeries))
-                    if (famSeries.isNotEmpty()) add(CatalogRowData("kids_fam_series", "Séries en famille", famSeries))
+                val drafts = buildList {
+                    if (newKids.isNotEmpty()) {
+                        add(HomeRowDraft("kids_new_releases", "Nouveautés Kids ($currentYear)", newKids, HomeRowStyle.LANDSCAPE))
+                    }
+                    if (top10Kids.isNotEmpty()) {
+                        add(HomeRowDraft("kids_top10", "Top 10 Kids", top10Kids, HomeRowStyle.TOP_TEN, preserveOrder = true))
+                    }
+                    if (animMovies.isNotEmpty()) {
+                        add(HomeRowDraft("kids_anim_movies", "Films d'animation", animMovies))
+                    }
+                    if (famMovies.isNotEmpty()) {
+                        add(HomeRowDraft("kids_fam_movies", "Films en famille", famMovies))
+                    }
+                    if (animSeries.isNotEmpty()) {
+                        add(HomeRowDraft("kids_anim_series", "Dessins animés", animSeries))
+                    }
+                    if (advMagic.isNotEmpty()) {
+                        add(HomeRowDraft("kids_adventures", "Aventures & Magie", advMagic, HomeRowStyle.LANDSCAPE))
+                    }
+                    if (famSeries.isNotEmpty()) {
+                        add(HomeRowDraft("kids_fam_series", "Séries en famille", famSeries))
+                    }
                 }
-                rows to platformPoolsDef.await()
+                drafts to platformPoolsDef.await()
             }
             val condensed = StreamingPlatformAggregator.buildCondensedTrending(
                 moviesByPlatform = platformPools.moviesByPlatform,
                 seriesByPlatform = platformPools.seriesByPlatform,
                 maxItems = rawRowLimit
             )
-            val combinedRows = buildList {
+            val combinedDrafts = buildList {
                 if (condensed.items.isNotEmpty()) {
-                    add(CatalogRowData("platforms_condensed", "Populaires · Toutes les plateformes", condensed.items))
+                    add(HomeRowDraft("platforms_condensed", "Populaires Kids · Plateformes", condensed.items))
                 }
                 addAll(loaded)
             }
             emitHomeFeedEmissions(
-                rawRows = combinedRows,
+                rawDrafts = combinedDrafts,
                 continueWatching = filterContinueWatching(eff.watchProgress),
                 myList = eff.myList.sortedByDescending { it.mtime ?: it.ctime ?: "" },
                 platformBadges = condensed.platformBadgesById,
                 shouldFilter = shouldFilter,
                 preferredAudioMode = eff.preferredAudioMode,
                 preferredLanguage = eff.preferredLanguage,
-                cachedAddons = cachedAddons
+                cachedAddons = cachedAddons,
+                dayOfYear = dayOfYear
             )
         } else {
-            val (loadedRows, loadedLibrary, platformPools) = coroutineScope {
+            val (editorialDrafts, loadedLibrary, platformPools) = coroutineScope {
                 val platformPoolsDef = async { fetchPlatformPools(profile) }
                 val cloudLibraryDeferred = if (profile.syncWithStremioCloud) {
                     async {
-                        runCatching { stremioApi.getLibraryItems(authKey) }
-                            .getOrDefault(cachedCloudLibrary)
-                            .also { cachedCloudLibrary = it }
+                        val fetched = suspendRunCatching { stremioApi.getLibraryItems(authKey) }.getOrNull()
+                        if (fetched != null) {
+                            cloudLibraryMutex.withLock {
+                                cachedCloudLibrary = fetched
+                                cloudLibraryLoaded = true
+                            }
+                            fetched
+                        } else {
+                            cachedCloudLibrary
+                        }
                     }
                 } else null
 
-                val curatedCatalogTargets = pickCuratedCatalogs(cachedAddons)
-                val rowsDeferred = curatedCatalogTargets.map { (addon, catalog) ->
+                val customCatalogTargets = pickCuratedCatalogs(cachedAddons)
+                    .filterNot { (addon, catalog) ->
+                        addon.manifest.id.contains("cinemeta", ignoreCase = true) &&
+                            (catalog.id == "top" || catalog.id == "imdbRating")
+                    }
+                val customRowsDef = customCatalogTargets.map { (addon, catalog) ->
                     async {
-                        val items = withTimeoutOrNull(5_000L) {
+                        val items = withTimeoutOrNull(4_500L) {
                             addonClient.fetchCatalog(addon, catalog)
                         }.orEmpty()
                         if (items.isEmpty()) null
-                        else CatalogRowData(
+                        else HomeRowDraft(
                             key = "${addon.manifest.id}_${catalog.type}_${catalog.id}",
                             title = localizeCatalogTitle(catalog, addon),
                             items = items.take(rawRowLimit)
                         )
                     }
                 }
-                val rows = rowsDeferred.awaitAll().filterNotNull()
+
+                val topMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "top") }.orEmpty() }
+                val topSeriesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("series", "top") }.orEmpty() }
+                val newMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "year", currentYear.toString()) }.orEmpty() }
+                val newSeriesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("series", "year", currentYear.toString()) }.orEmpty() }
+                val ratedMoviesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "imdbRating") }.orEmpty() }
+                val ratedSeriesDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("series", "imdbRating") }.orEmpty() }
+
                 val lib = cloudLibraryDeferred?.await()
-                Triple(rows, lib, platformPoolsDef.await())
-            }
-            val condensed = StreamingPlatformAggregator.buildCondensedTrending(
-                moviesByPlatform = platformPools.moviesByPlatform,
-                seriesByPlatform = platformPools.seriesByPlatform,
-                maxItems = rawRowLimit
-            )
-            val combinedRows = buildList {
-                if (condensed.items.isNotEmpty()) {
-                    add(CatalogRowData("platforms_condensed", "Populaires · Toutes les plateformes", condensed.items))
+                val profileLibrary = if (profile.syncWithStremioCloud) {
+                    lib.orEmpty()
+                } else {
+                    (eff.watchProgress + eff.myList).distinctBy { it.id }
                 }
-                addAll(loadedRows)
+                val recentSample = profileLibrary
+                    .filter { !it.removed }
+                    .sortedByDescending { it.state.lastWatched ?: it.mtime ?: it.ctime ?: "" }
+                    .take(5)
+                val metaById = recentSample.map { item ->
+                    async {
+                        val detail = withTimeoutOrNull(2_500L) {
+                            addonClient.fetchMeta(cachedAddons, item.type, item.id)
+                        }
+                        if (detail != null) item.id to detail else null
+                    }
+                }.awaitAll().filterNotNull().toMap()
+                val tasteProfile = RecommendationEngine.buildTasteProfile(profileLibrary, metaById)
+
+                val homeGenres = HomeFeedCatalogBuilder.pickHomeGenres(tasteProfile.topGenres, dayOfYear, count = 3)
+                val genreRowsDef = homeGenres.map { genre ->
+                    async {
+                        val gmDef = async { withTimeoutOrNull(4_000L) { addonClient.fetchCinemetaCatalog("movie", "top", genre) }.orEmpty() }
+                        val gsDef = async { withTimeoutOrNull(4_000L) { addonClient.fetchCinemetaCatalog("series", "top", genre) }.orEmpty() }
+                        genre to (gmDef.await() to gsDef.await())
+                    }
+                }
+
+                val topMovies = topMoviesDef.await().filter { !it.bestPosterUrl.isNullOrBlank() }
+                val topSeries = topSeriesDef.await().filter { !it.bestPosterUrl.isNullOrBlank() }
+                val newMovies = newMoviesDef.await().filter { !it.bestBackdropUrl.isNullOrBlank() }
+                val newSeries = newSeriesDef.await().filter { !it.bestBackdropUrl.isNullOrBlank() }
+                val ratedMovies = ratedMoviesDef.await().filter { !it.bestPosterUrl.isNullOrBlank() }
+                val ratedSeries = ratedSeriesDef.await().filter { !it.bestPosterUrl.isNullOrBlank() }
+                val genrePairs = genreRowsDef.awaitAll()
+                val customRows = customRowsDef.awaitAll().filterNotNull()
+                val pools = platformPoolsDef.await()
+
+                val forYouCandidates = buildList {
+                    genrePairs.forEach { (_, pair) ->
+                        addAll(pair.first)
+                        addAll(pair.second)
+                    }
+                    addAll(topMovies)
+                    addAll(topSeries)
+                    addAll(ratedMovies)
+                    addAll(ratedSeries)
+                }
+                val forYouItems = RecommendationEngine.rankForUser(
+                    candidates = forYouCandidates,
+                    profile = tasteProfile,
+                    currentYear = currentYear,
+                    limit = if (shouldFilter) 36 else 20
+                )
+                val forYouTitle = if (!tasteProfile.anchorTitle.isNullOrBlank()) {
+                    "Parce que vous aimez ${tasteProfile.anchorTitle}"
+                } else {
+                    "Sélectionné pour ${profile.name}"
+                }
+
+                val newReleases = interleaveMoviesAndSeries(newMovies, newSeries).take(rawRowLimit)
+                val topRatedMixed = interleaveMoviesAndSeries(ratedMovies, ratedSeries)
+                    .filter { it.id !in tasteProfile.seenIds }
+                    .take(rawRowLimit)
+
+                val condensed = StreamingPlatformAggregator.buildCondensedTrending(
+                    moviesByPlatform = pools.moviesByPlatform,
+                    seriesByPlatform = pools.seriesByPlatform,
+                    maxItems = rawRowLimit
+                )
+
+                val spotlightPlatforms = HomeFeedCatalogBuilder.pickSpotlightPlatforms(
+                    availablePlatforms = StreamingPlatform.entries.filter { p ->
+                        !pools.moviesByPlatform[p].isNullOrEmpty() || !pools.seriesByPlatform[p].isNullOrEmpty()
+                    },
+                    dayOfYear = dayOfYear,
+                    count = 2
+                )
+
+                val drafts = buildList {
+                    if (forYouItems.isNotEmpty()) {
+                        add(HomeRowDraft("for_you", forYouTitle, forYouItems, HomeRowStyle.POSTER, preserveOrder = true))
+                    }
+                    if (newReleases.isNotEmpty()) {
+                        add(HomeRowDraft("new_releases", "Nouveautés $currentYear", newReleases, HomeRowStyle.LANDSCAPE))
+                    }
+                    if (topMovies.isNotEmpty()) {
+                        add(
+                            HomeRowDraft(
+                                key = "top10_movies",
+                                title = "Top 10 du moment · Films",
+                                items = topMovies.take(if (shouldFilter) 24 else 10),
+                                style = HomeRowStyle.TOP_TEN,
+                                preserveOrder = true
+                            )
+                        )
+                    }
+                    if (condensed.items.isNotEmpty()) {
+                        add(
+                            HomeRowDraft(
+                                key = "platforms_condensed",
+                                title = "Tendances · Toutes les plateformes",
+                                items = condensed.items,
+                                style = HomeRowStyle.POSTER
+                            )
+                        )
+                    }
+                    if (topSeries.isNotEmpty()) {
+                        add(
+                            HomeRowDraft(
+                                key = "top10_series",
+                                title = "Top 10 du moment · Séries",
+                                items = topSeries.take(if (shouldFilter) 24 else 10),
+                                style = HomeRowStyle.TOP_TEN,
+                                preserveOrder = true
+                            )
+                        )
+                    }
+                    spotlightPlatforms.forEachIndexed { idx, platform ->
+                        val pItems = interleaveMoviesAndSeries(
+                            pools.moviesByPlatform[platform].orEmpty(),
+                            pools.seriesByPlatform[platform].orEmpty()
+                        ).take(rawRowLimit)
+                        if (pItems.isNotEmpty()) {
+                            add(
+                                HomeRowDraft(
+                                    key = "platform_spotlight_${platform.catalogId}",
+                                    title = HomeFeedCatalogBuilder.editorialPlatformTitle(platform),
+                                    items = pItems,
+                                    style = if (idx == 0) HomeRowStyle.LANDSCAPE else HomeRowStyle.POSTER
+                                )
+                            )
+                        }
+                    }
+                    genrePairs.forEach { (genre, pair) ->
+                        val gItems = interleaveMoviesAndSeries(
+                            pair.first.filter { !it.bestPosterUrl.isNullOrBlank() },
+                            pair.second.filter { !it.bestPosterUrl.isNullOrBlank() }
+                        ).take(rawRowLimit)
+                        if (gItems.isNotEmpty()) {
+                            add(
+                                HomeRowDraft(
+                                    key = "genre_home_${genre.lowercase(Locale.ROOT)}",
+                                    title = HomeFeedCatalogBuilder.editorialGenreTitle(genre),
+                                    items = gItems,
+                                    style = HomeRowStyle.POSTER
+                                )
+                            )
+                        }
+                    }
+                    if (topRatedMixed.isNotEmpty()) {
+                        add(HomeRowDraft("top_rated", "Pépites les mieux notées", topRatedMixed, HomeRowStyle.POSTER))
+                    }
+                    addAll(customRows)
+                }
+
+                Triple(drafts, lib, condensed)
             }
             val cw = if (profile.syncWithStremioCloud) {
                 filterContinueWatching(loadedLibrary.orEmpty().filter { !it.removed })
@@ -447,35 +585,57 @@ class FreeFlixRepository(
                 eff.myList.sortedByDescending { it.mtime ?: it.ctime ?: "" }
             }
             emitHomeFeedEmissions(
-                rawRows = combinedRows,
+                rawDrafts = editorialDrafts,
                 continueWatching = cw,
                 myList = listItems,
-                platformBadges = condensed.platformBadgesById,
+                platformBadges = platformPools.platformBadgesById,
                 shouldFilter = shouldFilter,
                 preferredAudioMode = eff.preferredAudioMode,
                 preferredLanguage = eff.preferredLanguage,
-                cachedAddons = cachedAddons
+                cachedAddons = cachedAddons,
+                dayOfYear = dayOfYear
             )
         }
     }
 
+    private fun interleaveMoviesAndSeries(
+        movies: List<MetaPreview>,
+        series: List<MetaPreview>
+    ): List<MetaPreview> {
+        if (movies.isEmpty()) return series
+        if (series.isEmpty()) return movies
+        val maxLen = maxOf(movies.size, series.size)
+        val out = ArrayList<MetaPreview>(movies.size + series.size)
+        for (i in 0 until maxLen) {
+            movies.getOrNull(i)?.let(out::add)
+            series.getOrNull(i)?.let(out::add)
+        }
+        return out.distinctBy { HomeFeedCatalogBuilder.canonicalItemKey(it) }
+    }
+
     private suspend fun kotlinx.coroutines.flow.FlowCollector<HomeFeedEmission>.emitHomeFeedEmissions(
-        rawRows: List<CatalogRowData>,
+        rawDrafts: List<HomeRowDraft>,
         continueWatching: List<LibraryItem>,
         myList: List<LibraryItem>,
         platformBadges: Map<String, String>,
         shouldFilter: Boolean,
         preferredAudioMode: PreferredAudioMode,
         preferredLanguage: PreferredLanguage,
-        cachedAddons: List<InstalledAddon>
+        cachedAddons: List<InstalledAddon>,
+        dayOfYear: Int
     ) {
         if (!shouldFilter) {
-            val heroCandidate = rawRows.filter { it.key != "platforms_condensed" }
-                .flatMap { it.items }
-                .firstOrNull { !it.bestBackdropUrl.isNullOrBlank() }
-                ?: rawRows.flatMap { it.items }.firstOrNull { !it.bestBackdropUrl.isNullOrBlank() }
-                ?: rawRows.firstOrNull()?.items?.firstOrNull()
-            val baseCatalogRows = rawRows.map { it.copy(items = it.items.take(24)) }
+            val deduped = HomeFeedCatalogBuilder.deduplicateRows(rawDrafts, maxItemsPerRow = 24)
+            val heroCandidate = HomeFeedCatalogBuilder.pickFeaturedHero(deduped, dayOfYear)
+            val baseCatalogRows = deduped.map { draft ->
+                val cap = if (draft.style == HomeRowStyle.TOP_TEN) 10 else 24
+                CatalogRowData(
+                    key = draft.key,
+                    title = draft.title,
+                    items = draft.items.take(cap),
+                    style = draft.style
+                )
+            }
 
             emit(
                 HomeFeedEmission(
@@ -518,7 +678,7 @@ class FreeFlixRepository(
         }
 
         val filterLabel = StreamAvailabilityFilter.filterLabel(preferredAudioMode, preferredLanguage)
-        val candidates = interleaveCandidates(rawRows.map { it.items }, maxUnique = 100)
+        val candidates = interleaveCandidates(rawDrafts.map { it.items }, maxUnique = 140)
         var lockedHero: MetaPreview? = null
         var lockedHeroTrailers: List<String> = emptyList()
         var lastFilteredRows: List<CatalogRowData> = emptyList()
@@ -528,19 +688,24 @@ class FreeFlixRepository(
 
             availabilityService.scanCandidates(candidates, cachedAddons, preferredAudioMode, preferredLanguage)
                 .collect { snapshot ->
-                    val filteredRows = rawRows.mapNotNull { row ->
-                        val filteredItems = row.items
-                            .filter { previewAvailabilityKey(it) in snapshot.matchedKeys }
-                            .take(24)
-                        if (filteredItems.isEmpty()) null else row.copy(items = filteredItems)
+                    val availableDrafts = rawDrafts.mapNotNull { draft ->
+                        val filteredItems = draft.items.filter { previewAvailabilityKey(it) in snapshot.matchedKeys }
+                        if (filteredItems.isEmpty()) null else draft.copy(items = filteredItems)
+                    }
+                    val dedupedDrafts = HomeFeedCatalogBuilder.deduplicateRows(availableDrafts, maxItemsPerRow = 24)
+                    val filteredRows = dedupedDrafts.map { draft ->
+                        val cap = if (draft.style == HomeRowStyle.TOP_TEN) 10 else 24
+                        CatalogRowData(
+                            key = draft.key,
+                            title = draft.title,
+                            items = draft.items.take(cap),
+                            style = draft.style
+                        )
                     }
                     lastFilteredRows = filteredRows
 
                     if (lockedHero == null) {
-                        val heroCandidate = filteredRows.firstOrNull { it.key != "platforms_condensed" }?.items
-                            ?.firstOrNull { !it.bestBackdropUrl.isNullOrBlank() }
-                            ?: filteredRows.flatMap { it.items }.firstOrNull { !it.bestBackdropUrl.isNullOrBlank() }
-                            ?: filteredRows.firstOrNull()?.items?.firstOrNull()
+                        val heroCandidate = HomeFeedCatalogBuilder.pickFeaturedHero(dedupedDrafts, dayOfYear)
                         if (heroCandidate != null) {
                             lockedHero = heroCandidate
                             heroTrailerDeferred = async {
@@ -567,12 +732,7 @@ class FreeFlixRepository(
                                 heroTrailerIds = lockedHeroTrailers,
                                 platformBadges = platformBadges
                             ),
-                            scanProgress = if (snapshot.isComplete) null else AvailabilityScanProgress(
-                                checkedCount = snapshot.checkedCount,
-                                totalCount = snapshot.totalCount,
-                                matchedCount = snapshot.matchedKeys.size,
-                                filterLabel = filterLabel
-                            ),
+                            scanProgress = toScanProgress(snapshot, filterLabel),
                             activeFilterLabel = filterLabel
                         )
                     )
@@ -600,14 +760,6 @@ class FreeFlixRepository(
                 }
             }
         }
-    }
-
-    suspend fun search(
-        profile: UserProfile,
-        query: String
-    ): Pair<List<MetaPreview>, List<MetaPreview>> {
-        val last = observeSearch(profile, query).last()
-        return last.movies to last.series
     }
 
     fun observeSearch(
@@ -739,12 +891,7 @@ class FreeFlixRepository(
                         rawSeries = rawSeries,
                         verifiedAvailableKeys = snapshot.matchedKeys,
                         verifiedUnavailableKeys = snapshot.rejectedKeys,
-                        scanProgress = if (snapshot.isComplete) null else AvailabilityScanProgress(
-                            checkedCount = snapshot.checkedCount,
-                            totalCount = snapshot.totalCount,
-                            matchedCount = snapshot.matchedKeys.size,
-                            filterLabel = filterLabel
-                        ),
+                        scanProgress = toScanProgress(snapshot, filterLabel),
                         activeFilterLabel = filterLabel,
                         hiddenByFilterCount = unavailableCount
                     )
@@ -844,45 +991,49 @@ class FreeFlixRepository(
         if (profile.syncWithStremioCloud) {
             val authKey = currentSettings().authKey
             if (!authKey.isNullOrBlank()) {
-                val existing = cachedCloudLibrary.firstOrNull { it.id == detail.id }
-                val nextState = (existing?.state ?: LibraryState()).let { base ->
-                    if (nowWatched) {
-                        base.copy(
-                            lastWatched = now,
-                            timeOffset = 0L,
-                            flaggedWatched = 1,
-                            watched = detail.id,
-                            timesWatched = (base.timesWatched + 1).coerceAtLeast(1)
-                        )
-                    } else {
-                        base.copy(
-                            timeOffset = 0L,
-                            flaggedWatched = 0,
-                            watched = null,
-                            timesWatched = 0
-                        )
+                cloudLibraryMutex.withLock {
+                    ensureCloudLibraryLoadedLocked(authKey)
+                    val existing = cachedCloudLibrary.firstOrNull { it.id == detail.id }
+                    val nextState = (existing?.state ?: LibraryState()).let { base ->
+                        if (nowWatched) {
+                            base.copy(
+                                lastWatched = now,
+                                timeOffset = 0L,
+                                flaggedWatched = 1,
+                                watched = detail.id,
+                                timesWatched = (base.timesWatched + 1).coerceAtLeast(1)
+                            )
+                        } else {
+                            base.copy(
+                                timeOffset = 0L,
+                                flaggedWatched = 0,
+                                watched = null,
+                                timesWatched = 0
+                            )
+                        }
+                    }
+                    val item = (existing ?: LibraryItem(
+                        id = detail.id,
+                        name = detail.name,
+                        type = detail.type,
+                        poster = detail.bestPosterUrl,
+                        background = detail.bestBackdropUrl,
+                        logo = detail.logo,
+                        removed = false,
+                        temp = true,
+                        ctime = now
+                    )).copy(
+                        name = detail.name,
+                        poster = detail.bestPosterUrl ?: existing?.poster,
+                        background = detail.bestBackdropUrl ?: existing?.background,
+                        removed = false,
+                        mtime = now,
+                        state = nextState
+                    )
+                    if (suspendRunCatching { stremioApi.putLibraryItem(authKey, item) }.getOrDefault(false)) {
+                        cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == detail.id } + item
                     }
                 }
-                val item = (existing ?: LibraryItem(
-                    id = detail.id,
-                    name = detail.name,
-                    type = detail.type,
-                    poster = detail.bestPosterUrl,
-                    background = detail.bestBackdropUrl,
-                    logo = detail.logo,
-                    removed = false,
-                    temp = true,
-                    ctime = now
-                )).copy(
-                    name = detail.name,
-                    poster = detail.bestPosterUrl ?: existing?.poster,
-                    background = detail.bestBackdropUrl ?: existing?.background,
-                    removed = false,
-                    mtime = now,
-                    state = nextState
-                )
-                cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == detail.id } + item
-                runCatching { stremioApi.putLibraryItem(authKey, item) }
             }
         }
 
@@ -987,11 +1138,15 @@ class FreeFlixRepository(
         if (profile.syncWithStremioCloud) {
             val authKey = currentSettings().authKey
             if (!authKey.isNullOrBlank()) {
-                val existing = cachedCloudLibrary.firstOrNull { it.id == detail.id }
-                val updatedEntry = buildNextLibraryItem(existing)
-                if (updatedEntry != null) {
-                    cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == detail.id } + updatedEntry
-                    runCatching { stremioApi.putLibraryItem(authKey, updatedEntry) }
+                cloudLibraryMutex.withLock {
+                    ensureCloudLibraryLoadedLocked(authKey)
+                    val existing = cachedCloudLibrary.firstOrNull { it.id == detail.id }
+                    val updatedEntry = buildNextLibraryItem(existing)
+                    if (updatedEntry != null &&
+                        suspendRunCatching { stremioApi.putLibraryItem(authKey, updatedEntry) }.getOrDefault(false)
+                    ) {
+                        cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == detail.id } + updatedEntry
+                    }
                 }
             }
         }
@@ -1008,9 +1163,10 @@ class FreeFlixRepository(
                 val cleared = existing.copy(
                     mtime = now,
                     state = existing.state.copy(
+                        lastWatched = null,
                         timeOffset = 0L,
                         duration = 0L,
-                        flaggedWatched = 1,
+                        flaggedWatched = 0,
                         videoId = null,
                         season = 0,
                         episode = 0
@@ -1023,20 +1179,25 @@ class FreeFlixRepository(
         }
 
         val authKey = currentSettings().authKey ?: return
-        val existing = cachedCloudLibrary.firstOrNull { it.id == itemId } ?: return
-        val cleared = existing.copy(
-            mtime = now,
-            state = existing.state.copy(
-                timeOffset = 0L,
-                duration = 0L,
-                flaggedWatched = 1,
-                videoId = null,
-                season = 0,
-                episode = 0
+        cloudLibraryMutex.withLock {
+            ensureCloudLibraryLoadedLocked(authKey)
+            val existing = cachedCloudLibrary.firstOrNull { it.id == itemId } ?: return
+            val cleared = existing.copy(
+                mtime = now,
+                state = existing.state.copy(
+                    lastWatched = null,
+                    timeOffset = 0L,
+                    duration = 0L,
+                    flaggedWatched = 0,
+                    videoId = null,
+                    season = 0,
+                    episode = 0
+                )
             )
-        )
-        cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == itemId } + cleared
-        runCatching { stremioApi.putLibraryItem(authKey, cleared) }
+            if (suspendRunCatching { stremioApi.putLibraryItem(authKey, cleared) }.getOrDefault(false)) {
+                cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == itemId } + cleared
+            }
+        }
     }
 
     suspend fun toggleMyList(profile: UserProfile, detail: MetaDetail): Boolean {
@@ -1070,33 +1231,48 @@ class FreeFlixRepository(
         }
 
         val authKey = currentSettings().authKey ?: return false
-        val existing = cachedCloudLibrary.firstOrNull { it.id == detail.id }
-        val currentlySaved = existing != null && !existing.removed && !existing.temp
+        return cloudLibraryMutex.withLock {
+            ensureCloudLibraryLoadedLocked(authKey)
+            val existing = cachedCloudLibrary.firstOrNull { it.id == detail.id }
+            val currentlySaved = existing != null && !existing.removed && !existing.temp
 
-        val updated = if (currentlySaved) {
-            existing!!.copy(removed = true, mtime = now)
-        } else {
-            (existing ?: LibraryItem(
-                id = detail.id,
-                name = detail.name,
-                type = detail.type,
-                poster = detail.bestPosterUrl,
-                background = detail.bestBackdropUrl,
-                logo = detail.logo,
-                ctime = now
-            )).copy(
-                name = detail.name,
-                poster = detail.bestPosterUrl ?: existing?.poster,
-                background = detail.bestBackdropUrl ?: existing?.background,
-                removed = false,
-                temp = false,
-                mtime = now
-            )
+            val updated = if (currentlySaved) {
+                val hasHistory = existing!!.state.timeOffset > 0L ||
+                    existing.state.timesWatched > 0 ||
+                    existing.state.flaggedWatched > 0 ||
+                    !existing.state.lastWatched.isNullOrBlank()
+                if (hasHistory) {
+                    existing.copy(temp = true, removed = false, mtime = now)
+                } else {
+                    existing.copy(removed = true, mtime = now)
+                }
+            } else {
+                (existing ?: LibraryItem(
+                    id = detail.id,
+                    name = detail.name,
+                    type = detail.type,
+                    poster = detail.bestPosterUrl,
+                    background = detail.bestBackdropUrl,
+                    logo = detail.logo,
+                    ctime = now
+                )).copy(
+                    name = detail.name,
+                    poster = detail.bestPosterUrl ?: existing?.poster,
+                    background = detail.bestBackdropUrl ?: existing?.background,
+                    removed = false,
+                    temp = false,
+                    mtime = now
+                )
+            }
+
+            val pushed = suspendRunCatching { stremioApi.putLibraryItem(authKey, updated) }.getOrDefault(false)
+            if (pushed) {
+                cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == detail.id } + updated
+                !currentlySaved
+            } else {
+                currentlySaved
+            }
         }
-
-        cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == detail.id } + updated
-        stremioApi.putLibraryItem(authKey, updated)
-        return !currentlySaved
     }
 
     suspend fun resolveOneClickPlayback(
@@ -1116,12 +1292,12 @@ class FreeFlixRepository(
 
         val cloudLibraryDeferred = if (
             profile.syncWithStremioCloud &&
-            cachedCloudLibrary.isEmpty() &&
+            !cloudLibraryLoaded &&
             !settings.authKey.isNullOrBlank()
         ) {
             async {
                 withTimeoutOrNull(3_000L) {
-                    runCatching { stremioApi.getLibraryItems(settings.authKey!!) }.getOrNull()
+                    suspendRunCatching { stremioApi.getLibraryItems(settings.authKey!!) }.getOrNull()
                 }
             }
         } else null
@@ -1131,12 +1307,15 @@ class FreeFlixRepository(
         }
 
         cloudLibraryDeferred?.await()?.let { loaded ->
-            cachedCloudLibrary = loaded
+            cloudLibraryMutex.withLock {
+                cachedCloudLibrary = loaded
+                cloudLibraryLoaded = true
+            }
         }
         val existingLibrary = getLibraryProgressItem(profile, itemId)
 
         val meta = metaDeferred.await()
-        if (profile.isKids && meta != null && !KidsContentFilter.isKidSafe(meta)) {
+        if (profile.isKids && (meta == null || !KidsContentFilter.isKidSafe(meta))) {
             error("Ce contenu est restreint dans le profil Kids.")
         }
 
@@ -1193,30 +1372,42 @@ class FreeFlixRepository(
         val isFrenchOriginal = meta?.isFrenchOriginal() == true
         val isOriginalPreferred = meta?.isOriginalLanguage(effective.preferredLanguage) == true
         val rawStreams = addonClient.fetchStreams(addons, type, primaryStreamId, alternateStreamId)
-        availabilityService.recordFreshStreams(
-            type = type,
-            itemId = itemId,
-            imdbId = canonicalImdb,
-            rawGroups = rawStreams,
-            addons = addons
-        )
+        if (type != "series" || (season == 1 && episodeNum == 1)) {
+            availabilityService.recordFreshStreams(
+                type = type,
+                itemId = itemId,
+                imdbId = canonicalImdb,
+                rawGroups = rawStreams,
+                addons = addons
+            )
+        }
         val avoidDolbyVision = when (settings.dolbyVisionPolicy) {
             DolbyVisionPolicy.AVOID -> true
             DolbyVisionPolicy.ALLOW -> false
             DolbyVisionPolicy.AUTO -> !deviceSupportsDolbyVision
         }
-        val effectiveRankingMode = if (isOriginalPreferred && effective.preferredAudioMode == PreferredAudioMode.VOSTFR) {
-            PreferredAudioMode.VF
-        } else {
-            effective.preferredAudioMode
+        val savedPref = effective.seriesTrackPrefs[itemId]
+        val resolvedAudioMode = StreamSelector.resolveEffectiveAudioMode(
+            defaultMode = effective.preferredAudioMode,
+            isOriginalTargetLang = isOriginalPreferred,
+            savedPref = savedPref,
+            preferredLanguage = effective.preferredLanguage
+        )
+        val streamHint = savedPref?.let { pref ->
+            PreferredStreamHint(
+                url = if (type != "series") pref.preferredStreamUrl else null,
+                filename = if (type != "series") pref.preferredStreamFilename else null,
+                bingeGroup = pref.preferredStreamBingeGroup
+            )
         }
         val rankedStreams = StreamSelector.rankStreams(
             rawGroups = rawStreams,
             preferredQuality = effective.preferredQuality,
-            preferredAudioMode = effectiveRankingMode,
+            preferredAudioMode = resolvedAudioMode,
             preferredLanguage = effective.preferredLanguage,
-            preferredBingeGroup = preferredBingeGroup,
-            avoidDolbyVision = avoidDolbyVision
+            preferredBingeGroup = preferredBingeGroup ?: savedPref?.preferredStreamBingeGroup,
+            avoidDolbyVision = avoidDolbyVision,
+            preferredStreamHint = streamHint
         )
         val bestStream = rankedStreams.options.firstOrNull()?.stream
         val subFilename = bestStream?.behaviorHints?.filename?.takeIf { it.isNotBlank() }
@@ -1291,7 +1482,17 @@ class FreeFlixRepository(
 
         fun buildNextState(existing: LibraryItem?): LibraryState {
             val base = existing?.state ?: LibraryState()
+            val alreadyCountedCompleted = if (target.type == "series") {
+                base.watched == target.videoId
+            } else {
+                base.flaggedWatched > 0 && base.watched == watchedId
+            }
             return if (completed) {
+                val nextTimesWatched = if (alreadyCountedCompleted) {
+                    base.timesWatched.coerceAtLeast(1)
+                } else {
+                    base.timesWatched + 1
+                }
                 if (target.type == "series" && nextReleasedEpisode != null) {
                     base.copy(
                         lastWatched = now,
@@ -1301,7 +1502,7 @@ class FreeFlixRepository(
                         flaggedWatched = 0,
                         videoId = nextReleasedEpisode.id,
                         watched = target.videoId,
-                        timesWatched = base.timesWatched + 1,
+                        timesWatched = nextTimesWatched,
                         season = nextReleasedEpisode.season,
                         episode = nextReleasedEpisode.episode
                     )
@@ -1314,7 +1515,7 @@ class FreeFlixRepository(
                         flaggedWatched = 1,
                         videoId = target.videoId,
                         watched = watchedId,
-                        timesWatched = base.timesWatched + 1,
+                        timesWatched = nextTimesWatched,
                         season = target.season,
                         episode = target.episode
                     )
@@ -1377,33 +1578,40 @@ class FreeFlixRepository(
         if (!profile.syncWithStremioCloud) return
 
         val authKey = currentSettings().authKey ?: return
-        val existing = cachedCloudLibrary.firstOrNull { it.id == target.itemId }
-        val nextState = buildNextState(existing)
+        cloudLibraryMutex.withLock {
+            ensureCloudLibraryLoadedLocked(authKey)
+            val existing = cachedCloudLibrary.firstOrNull { it.id == target.itemId }
+            val alreadyPushedCompleted = completed && existing != null && if (target.type == "series") {
+                existing.state.watched == target.videoId
+            } else {
+                existing.state.flaggedWatched > 0 && existing.state.watched == watchedId
+            }
+            if (alreadyPushedCompleted) return
 
-        val item = (existing ?: LibraryItem(
-            id = target.itemId,
-            name = target.title,
-            type = target.type,
-            poster = target.posterUrl,
-            background = target.backdropUrl,
-            removed = false,
-            temp = true,
-            ctime = now
-        )).copy(
-            name = target.title,
-            poster = target.posterUrl ?: existing?.poster,
-            background = target.backdropUrl ?: existing?.background,
-            removed = false,
-            mtime = now,
-            state = nextState
-        )
+            val nextState = buildNextState(existing)
+            val item = (existing ?: LibraryItem(
+                id = target.itemId,
+                name = target.title,
+                type = target.type,
+                poster = target.posterUrl,
+                background = target.backdropUrl,
+                removed = false,
+                temp = true,
+                ctime = now
+            )).copy(
+                name = target.title,
+                poster = target.posterUrl ?: existing?.poster,
+                background = target.backdropUrl ?: existing?.background,
+                removed = false,
+                mtime = now,
+                state = nextState
+            )
 
-        cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == target.itemId } + item
-        runCatching { stremioApi.putLibraryItem(authKey, item) }
+            if (suspendRunCatching { stremioApi.putLibraryItem(authKey, item) }.getOrDefault(false)) {
+                cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id == target.itemId } + item
+            }
+        }
     }
-
-    suspend fun loadDiscoverFeed(profile: UserProfile): DiscoverFeedData =
-        observeDiscoverFeed(profile).last().feed
 
     fun observeDiscoverFeed(profile: UserProfile): Flow<DiscoverFeedEmission> = flow {
         val currentYear = Calendar.getInstance().get(Calendar.YEAR)
@@ -1411,71 +1619,71 @@ class FreeFlixRepository(
         val eff = settings.forProfile(profile)
         val addons = ensureAddonsLoaded()
         val shouldFilter = eff.hideUnavailableContent && availabilityService.hasStreamAddons(addons)
-        val platformPools = fetchPlatformPools(profile)
         val platformPoolLimit = if (shouldFilter) 36 else 24
-        val condensedMovies = StreamingPlatformAggregator.buildCondensedTrending(
-            moviesByPlatform = platformPools.moviesByPlatform,
-            seriesByPlatform = emptyMap(),
-            maxItems = platformPoolLimit
-        )
-        val condensedSeries = StreamingPlatformAggregator.buildCondensedTrending(
-            moviesByPlatform = emptyMap(),
-            seriesByPlatform = platformPools.seriesByPlatform,
-            maxItems = platformPoolLimit
-        )
-        val platformBadges = condensedMovies.platformBadgesById + condensedSeries.platformBadgesById
 
         if (profile.isKids) {
-            val (famMovies, animMovies, famSeries, animSeries, newMovies, newSeries, advMovies, fanMovies, forYouPoolRaw) =
-                coroutineScope {
-                    val famMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "top", "Family") }
-                    val animMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "top", "Animation") }
-                    val famSeriesDef = async { addonClient.fetchCinemetaCatalog("series", "top", "Family") }
-                    val animSeriesDef = async { addonClient.fetchCinemetaCatalog("series", "top", "Animation") }
-                    val yearMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "year", currentYear.toString()) }
-                    val yearSeriesDef = async { addonClient.fetchCinemetaCatalog("series", "year", currentYear.toString()) }
-                    val advMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "top", "Adventure") }
-                    val fanMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "top", "Fantasy") }
+            val (kidsPools, platformPools) = coroutineScope {
+                val platformPoolsDef = async { fetchPlatformPools(profile) }
+                val famMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top", "Family") }.orEmpty() }
+                val animMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top", "Animation") }.orEmpty() }
+                val famSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "top", "Family") }.orEmpty() }
+                val animSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "top", "Animation") }.orEmpty() }
+                val yearMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "year", currentYear.toString()) }.orEmpty() }
+                val yearSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "year", currentYear.toString()) }.orEmpty() }
+                val advMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top", "Adventure") }.orEmpty() }
+                val fanMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top", "Fantasy") }.orEmpty() }
 
-                    val famM = famMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
-                    val animM = animMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
-                    val famS = famSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
-                    val animS = animSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
-                    val newM = yearMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
-                    val newS = yearSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
-                    val advM = advMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
-                    val fanM = fanMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val famM = famMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val animM = animMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val famS = famSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val animS = animSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val newM = yearMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val newS = yearSeriesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val advM = advMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
+                val fanM = fanMoviesDef.await().filter { KidsContentFilter.isKidSafe(it) && !it.bestPosterUrl.isNullOrBlank() }
 
-                    val kidsLibrary = eff.watchProgress + eff.myList
-                    val seenIds = kidsLibrary.map { it.id }.toSet()
-                    val forYou = (animM + famM + animS + famS + advM + fanM)
-                        .filter { it.id !in seenIds }
-                        .distinctBy { it.id }
-                        .take(if (shouldFilter) 36 else 18)
+                val kidsLibrary = eff.watchProgress + eff.myList
+                val seenIds = kidsLibrary.map { it.id }.toSet()
+                val forYou = (animM + famM + animS + famS + advM + fanM)
+                    .filter { it.id !in seenIds }
+                    .distinctBy { it.id }
+                    .take(if (shouldFilter) 36 else 18)
 
-                    KidsDiscoverPools(
-                        famMovies = famM,
-                        animMovies = animM,
-                        famSeries = famS,
-                        animSeries = animS,
-                        newMovies = newM,
-                        newSeries = newS,
-                        advMovies = advM,
-                        fanMovies = fanM,
-                        forYou = forYou
-                    )
-                }
+                KidsDiscoverPools(
+                    famMovies = famM,
+                    animMovies = animM,
+                    famSeries = famS,
+                    animSeries = animS,
+                    newMovies = newM,
+                    newSeries = newS,
+                    advMovies = advM,
+                    fanMovies = fanM,
+                    forYou = forYou
+                ) to platformPoolsDef.await()
+            }
 
-            val topMoviesPool = (animMovies + famMovies).distinctBy { it.id }.take(if (shouldFilter) 30 else 10)
-            val topSeriesPool = (animSeries + famSeries).distinctBy { it.id }.take(if (shouldFilter) 30 else 10)
-            val newMoviesPool = newMovies.take(if (shouldFilter) 36 else 18)
-            val newSeriesPool = newSeries.take(if (shouldFilter) 36 else 18)
-            val advPool = advMovies.take(if (shouldFilter) 30 else 16)
-            val fanPool = fanMovies.take(if (shouldFilter) 30 else 16)
-            val ratedMoviesPool = (famMovies + animMovies).distinctBy { it.id }
+            val condensedMovies = StreamingPlatformAggregator.buildCondensedTrending(
+                moviesByPlatform = platformPools.moviesByPlatform,
+                seriesByPlatform = emptyMap(),
+                maxItems = platformPoolLimit
+            )
+            val condensedSeries = StreamingPlatformAggregator.buildCondensedTrending(
+                moviesByPlatform = emptyMap(),
+                seriesByPlatform = platformPools.seriesByPlatform,
+                maxItems = platformPoolLimit
+            )
+            val platformBadges = condensedMovies.platformBadgesById + condensedSeries.platformBadgesById
+
+            val topMoviesPool = (kidsPools.animMovies + kidsPools.famMovies).distinctBy { it.id }.take(if (shouldFilter) 30 else 10)
+            val topSeriesPool = (kidsPools.animSeries + kidsPools.famSeries).distinctBy { it.id }.take(if (shouldFilter) 30 else 10)
+            val newMoviesPool = kidsPools.newMovies.take(if (shouldFilter) 36 else 18)
+            val newSeriesPool = kidsPools.newSeries.take(if (shouldFilter) 36 else 18)
+            val advPool = kidsPools.advMovies.take(if (shouldFilter) 30 else 16)
+            val fanPool = kidsPools.fanMovies.take(if (shouldFilter) 30 else 16)
+            val ratedMoviesPool = (kidsPools.famMovies + kidsPools.animMovies).distinctBy { it.id }
                 .sortedByDescending { it.imdbRating?.toDoubleOrNull() ?: 0.0 }
                 .take(if (shouldFilter) 36 else 16)
-            val ratedSeriesPool = (famSeries + animSeries).distinctBy { it.id }
+            val ratedSeriesPool = (kidsPools.famSeries + kidsPools.animSeries).distinctBy { it.id }
                 .sortedByDescending { it.imdbRating?.toDoubleOrNull() ?: 0.0 }
                 .take(if (shouldFilter) 36 else 16)
 
@@ -1496,7 +1704,7 @@ class FreeFlixRepository(
                     newReleasesMovies = newMoviesPool.keep(18),
                     newReleasesSeries = newSeriesPool.keep(18),
                     forYouTitle = "Sélection spéciale Kids",
-                    forYouItems = forYouPoolRaw.keep(18),
+                    forYouItems = kidsPools.forYou.keep(18),
                     genreSpotlights = spotlights,
                     topRatedMovies = ratedMoviesPool.keep(16),
                     topRatedSeries = ratedSeriesPool.keep(16),
@@ -1516,7 +1724,7 @@ class FreeFlixRepository(
             val candidates = interleaveCandidates(
                 listOf(
                     condensedMovies.items, condensedSeries.items,
-                    forYouPoolRaw, topMoviesPool, topSeriesPool,
+                    kidsPools.forYou, topMoviesPool, topSeriesPool,
                     newMoviesPool, newSeriesPool, advPool, fanPool,
                     ratedMoviesPool, ratedSeriesPool
                 ),
@@ -1527,12 +1735,7 @@ class FreeFlixRepository(
                     emit(
                         DiscoverFeedEmission(
                             feed = projectKids(snapshot.matchedKeys),
-                            scanProgress = if (snapshot.isComplete) null else AvailabilityScanProgress(
-                                checkedCount = snapshot.checkedCount,
-                                totalCount = snapshot.totalCount,
-                                matchedCount = snapshot.matchedKeys.size,
-                                filterLabel = filterLabel
-                            ),
+                            scanProgress = toScanProgress(snapshot, filterLabel),
                             activeFilterLabel = filterLabel
                         )
                     )
@@ -1541,13 +1744,32 @@ class FreeFlixRepository(
         }
 
         // Adult profiles
-        val adultPools = coroutineScope {
+        val (adultPools, platformPools) = coroutineScope {
+            val platformPoolsDef = async { fetchPlatformPools(profile) }
+            val cloudLibraryDeferred = if (profile.syncWithStremioCloud && !cloudLibraryLoaded && !settings.authKey.isNullOrBlank()) {
+                async {
+                    val fetched = suspendRunCatching { stremioApi.getLibraryItems(settings.authKey) }.getOrNull()
+                    if (fetched != null) {
+                        cloudLibraryMutex.withLock {
+                            cachedCloudLibrary = fetched
+                            cloudLibraryLoaded = true
+                        }
+                        fetched
+                    } else {
+                        cachedCloudLibrary
+                    }
+                }
+            } else null
+
+            val topMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top") }.orEmpty() }
+            val topSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "top") }.orEmpty() }
+            val newMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "year", currentYear.toString()) }.orEmpty() }
+            val newSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "year", currentYear.toString()) }.orEmpty() }
+            val ratedMoviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "imdbRating") }.orEmpty() }
+            val ratedSeriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "imdbRating") }.orEmpty() }
+
             val profileLibrary = if (profile.syncWithStremioCloud) {
-                if (cachedCloudLibrary.isNotEmpty()) cachedCloudLibrary
-                else settings.authKey?.let { key ->
-                    runCatching { stremioApi.getLibraryItems(key) }.getOrDefault(emptyList())
-                        .also { cachedCloudLibrary = it }
-                } ?: emptyList()
+                cloudLibraryDeferred?.await() ?: cachedCloudLibrary
             } else {
                 (eff.watchProgress + eff.myList).distinctBy { it.id }
             }
@@ -1557,31 +1779,22 @@ class FreeFlixRepository(
                 .sortedByDescending { it.state.lastWatched ?: it.mtime ?: it.ctime ?: "" }
                 .take(6)
 
-            val metaByIdDeferred = recentSample.map { item ->
+            val metaById = recentSample.map { item ->
                 async {
                     val detail = withTimeoutOrNull(4_000L) {
                         addonClient.fetchMeta(addons, item.type, item.id)
                     }
                     if (detail != null) item.id to detail else null
                 }
-            }
-
-            val topMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "top") }
-            val topSeriesDef = async { addonClient.fetchCinemetaCatalog("series", "top") }
-            val newMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "year", currentYear.toString()) }
-            val newSeriesDef = async { addonClient.fetchCinemetaCatalog("series", "year", currentYear.toString()) }
-            val ratedMoviesDef = async { addonClient.fetchCinemetaCatalog("movie", "imdbRating") }
-            val ratedSeriesDef = async { addonClient.fetchCinemetaCatalog("series", "imdbRating") }
-
-            val metaById = metaByIdDeferred.awaitAll().filterNotNull().toMap()
+            }.awaitAll().filterNotNull().toMap()
             val tasteProfile = RecommendationEngine.buildTasteProfile(profileLibrary, metaById)
 
             val spotlightGenres = tasteProfile.topGenres.take(2).ifEmpty { listOf("Sci-Fi", "Thriller") }
             val spotlightDeferred = spotlightGenres.map { genre ->
                 async {
-                    val movies = addonClient.fetchCinemetaCatalog("movie", "top", genre)
-                    val series = addonClient.fetchCinemetaCatalog("series", "top", genre)
-                    genre to (movies to series)
+                    val mDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("movie", "top", genre) }.orEmpty() }
+                    val sDef = async { withTimeoutOrNull(4_500L) { addonClient.fetchCinemetaCatalog("series", "top", genre) }.orEmpty() }
+                    genre to (mDef.await() to sDef.await())
                 }
             }
 
@@ -1592,6 +1805,7 @@ class FreeFlixRepository(
             val ratedMoviesRaw = ratedMoviesDef.await().filter { !it.bestPosterUrl.isNullOrBlank() }
             val ratedSeriesRaw = ratedSeriesDef.await().filter { !it.bestPosterUrl.isNullOrBlank() }
             val spotlightsRaw = spotlightDeferred.awaitAll()
+            val pools = platformPoolsDef.await()
 
             val candidatesForUser = buildList {
                 spotlightsRaw.forEach { (_, pair) ->
@@ -1646,8 +1860,20 @@ class FreeFlixRepository(
                     .take(if (shouldFilter) 36 else 20),
                 topRatedSeries = ratedSeriesRaw.filter { it.id !in tasteProfile.seenIds }
                     .take(if (shouldFilter) 36 else 20)
-            )
+            ) to pools
         }
+
+        val condensedMovies = StreamingPlatformAggregator.buildCondensedTrending(
+            moviesByPlatform = platformPools.moviesByPlatform,
+            seriesByPlatform = emptyMap(),
+            maxItems = platformPoolLimit
+        )
+        val condensedSeries = StreamingPlatformAggregator.buildCondensedTrending(
+            moviesByPlatform = emptyMap(),
+            seriesByPlatform = platformPools.seriesByPlatform,
+            maxItems = platformPoolLimit
+        )
+        val platformBadges = condensedMovies.platformBadgesById + condensedSeries.platformBadgesById
 
         fun projectAdult(matched: Set<String>?): DiscoverFeedData {
             fun List<MetaPreview>.keep(limit: Int): List<MetaPreview> =
@@ -1702,24 +1928,11 @@ class FreeFlixRepository(
                 emit(
                     DiscoverFeedEmission(
                         feed = projectAdult(snapshot.matchedKeys),
-                        scanProgress = if (snapshot.isComplete) null else AvailabilityScanProgress(
-                            checkedCount = snapshot.checkedCount,
-                            totalCount = snapshot.totalCount,
-                            matchedCount = snapshot.matchedKeys.size,
-                            filterLabel = filterLabel
-                        ),
+                        scanProgress = toScanProgress(snapshot, filterLabel),
                         activeFilterLabel = filterLabel
                     )
                 )
             }
-    }
-
-    suspend fun loadGenreDiscover(
-        profile: UserProfile,
-        genre: String
-    ): Pair<List<MetaPreview>, List<MetaPreview>> {
-        val last = observeGenreDiscover(profile, genre).last()
-        return last.movies to last.series
     }
 
     fun observeGenreDiscover(
@@ -1733,8 +1946,8 @@ class FreeFlixRepository(
         val poolLimit = if (shouldFilter) 36 else 24
 
         val (movies, series) = coroutineScope {
-            val moviesDef = async { addonClient.fetchCinemetaCatalog("movie", "top", genre) }
-            val seriesDef = async { addonClient.fetchCinemetaCatalog("series", "top", genre) }
+            val moviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("movie", "top", genre) }.orEmpty() }
+            val seriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchCinemetaCatalog("series", "top", genre) }.orEmpty() }
             val m = moviesDef.await()
                 .filter { !it.bestPosterUrl.isNullOrBlank() && (!profile.isKids || KidsContentFilter.isKidSafe(it)) }
                 .distinctBy { it.id }
@@ -1760,12 +1973,7 @@ class FreeFlixRepository(
                     GenreDiscoverEmission(
                         movies = movies.filter { previewAvailabilityKey(it) in snapshot.matchedKeys }.take(24),
                         series = series.filter { previewAvailabilityKey(it) in snapshot.matchedKeys }.take(24),
-                        scanProgress = if (snapshot.isComplete) null else AvailabilityScanProgress(
-                            checkedCount = snapshot.checkedCount,
-                            totalCount = snapshot.totalCount,
-                            matchedCount = snapshot.matchedKeys.size,
-                            filterLabel = filterLabel
-                        ),
+                        scanProgress = toScanProgress(snapshot, filterLabel),
                         activeFilterLabel = filterLabel
                     )
                 )
@@ -1783,8 +1991,8 @@ class FreeFlixRepository(
         val poolLimit = if (shouldFilter) 40 else 28
 
         val (movies, series) = coroutineScope {
-            val moviesDef = async { addonClient.fetchStreamingPlatformCatalog("movie", platform) }
-            val seriesDef = async { addonClient.fetchStreamingPlatformCatalog("series", platform) }
+            val moviesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchStreamingPlatformCatalog("movie", platform) }.orEmpty() }
+            val seriesDef = async { withTimeoutOrNull(5_000L) { addonClient.fetchStreamingPlatformCatalog("series", platform) }.orEmpty() }
             val m = moviesDef.await()
                 .filter { !it.bestPosterUrl.isNullOrBlank() && (!profile.isKids || KidsContentFilter.isKidSafe(it)) }
                 .distinctBy { it.id }
@@ -1810,12 +2018,7 @@ class FreeFlixRepository(
                     PlatformDiscoverEmission(
                         movies = movies.filter { previewAvailabilityKey(it) in snapshot.matchedKeys }.take(28),
                         series = series.filter { previewAvailabilityKey(it) in snapshot.matchedKeys }.take(28),
-                        scanProgress = if (snapshot.isComplete) null else AvailabilityScanProgress(
-                            checkedCount = snapshot.checkedCount,
-                            totalCount = snapshot.totalCount,
-                            matchedCount = snapshot.matchedKeys.size,
-                            filterLabel = filterLabel
-                        ),
+                        scanProgress = toScanProgress(snapshot, filterLabel),
                         activeFilterLabel = filterLabel
                     )
                 )
@@ -1827,171 +2030,34 @@ class FreeFlixRepository(
         csvContent: String,
         onProgress: (CsvImportProgress) -> Unit = {}
     ): CsvImportSummary {
-        val grouped = NetflixCsvImporter.parseAndGroup(csvContent)
-        require(grouped.isNotEmpty()) { "Aucune entrée valide trouvée dans le fichier CSV." }
-
         val settings = currentSettings()
         val addons = ensureAddonsLoaded()
         val authKey = settings.authKey
-        if (profile.syncWithStremioCloud && !authKey.isNullOrBlank()) {
-            cachedCloudLibrary = runCatching { stremioApi.getLibraryItems(authKey) }
-                .getOrDefault(cachedCloudLibrary)
-        }
-
-        val now = isoNow()
-        val updatedWatchedByItem = HashMap<String, List<String>>()
-        val updatedLibraryItems = LinkedHashMap<String, LibraryItem>()
-        val skippedTitles = ArrayList<String>()
-        var matchedMovies = 0
-        var matchedSeries = 0
-        var markedEpisodes = 0
-
-        val currentEff = settings.forProfile(profile)
-        val existingWatchList = if (profile.syncWithStremioCloud) cachedCloudLibrary else currentEff.watchProgress
-
-        grouped.forEachIndexed { index, group ->
-            onProgress(CsvImportProgress(processed = index, total = grouped.size, currentTitle = group.displayTitle))
-            val searchType = if (group.isSeries) "series" else "movie"
-            val candidates = addonClient.fetchCinemetaSearch(searchType, group.displayTitle)
-                .filter { !profile.isKids || KidsContentFilter.isKidSafe(it) }
-            val normTarget = NetflixCsvImporter.normalizeTitle(group.displayTitle)
-            val bestMatch = candidates.firstOrNull {
-                NetflixCsvImporter.normalizeTitle(it.name) == normTarget
-            } ?: candidates.firstOrNull()
-
-            if (bestMatch == null) {
-                skippedTitles += group.displayTitle
-                return@forEachIndexed
+        val cloudSnapshot = if (profile.syncWithStremioCloud && !authKey.isNullOrBlank()) {
+            cloudLibraryMutex.withLock {
+                ensureCloudLibraryLoadedLocked(authKey)
+                cachedCloudLibrary
             }
-
-            val existingItem = updatedLibraryItems[bestMatch.id]
-                ?: existingWatchList.firstOrNull { it.id == bestMatch.id }
-
-            if (!group.isSeries) {
-                matchedMovies++
-                val existingWatched = updatedWatchedByItem[bestMatch.id]
-                    ?: currentEff.watchedVideos[bestMatch.id].orEmpty()
-                if (bestMatch.id !in existingWatched) {
-                    updatedWatchedByItem[bestMatch.id] = existingWatched + bestMatch.id
-                }
-                val baseState = existingItem?.state ?: LibraryState()
-                val nextItem = (existingItem ?: LibraryItem(
-                    id = bestMatch.id,
-                    name = bestMatch.name,
-                    type = "movie",
-                    poster = bestMatch.bestPosterUrl,
-                    background = bestMatch.bestBackdropUrl,
-                    removed = false,
-                    temp = true,
-                    ctime = now
-                )).copy(
-                    name = bestMatch.name,
-                    poster = bestMatch.bestPosterUrl ?: existingItem?.poster,
-                    background = bestMatch.bestBackdropUrl ?: existingItem?.background,
-                    removed = false,
-                    mtime = now,
-                    state = baseState.copy(
-                        lastWatched = now,
-                        timeWatched = 0L,
-                        timeOffset = 0L,
-                        duration = 0L,
-                        flaggedWatched = 1,
-                        videoId = bestMatch.id,
-                        watched = bestMatch.id,
-                        timesWatched = maxOf(1, baseState.timesWatched + 1)
-                    )
-                )
-                updatedLibraryItems[bestMatch.id] = nextItem
-            } else {
-                val detail = addonClient.fetchMeta(addons, "series", bestMatch.id)
-                val episodes = detail?.videos?.filter { it.season > 0 }.orEmpty()
-                val matchedEps = NetflixCsvImporter.matchEpisodes(group.entries, episodes)
-                if (matchedEps.isEmpty() && episodes.isNotEmpty()) {
-                    skippedTitles += group.displayTitle
-                    return@forEachIndexed
-                }
-
-                matchedSeries++
-                val existingWatched = updatedWatchedByItem[bestMatch.id]
-                    ?: currentEff.watchedVideos[bestMatch.id].orEmpty()
-                val mergedWatched = (existingWatched + matchedEps.map { it.id }).distinct()
-                updatedWatchedByItem[bestMatch.id] = mergedWatched
-                markedEpisodes += matchedEps.size
-
-                val latestWatched = matchedEps.lastOrNull()
-                val nextEp = latestWatched?.let { ep ->
-                    WatchedStateHelper.findNextReleasedEpisode(episodes, ep.id)
-                }
-                val targetEp = nextEp ?: latestWatched
-                val baseState = existingItem?.state ?: LibraryState()
-                val nextItem = (existingItem ?: LibraryItem(
-                    id = bestMatch.id,
-                    name = bestMatch.name,
-                    type = "series",
-                    poster = bestMatch.bestPosterUrl,
-                    background = bestMatch.bestBackdropUrl,
-                    removed = false,
-                    temp = true,
-                    ctime = now
-                )).copy(
-                    name = bestMatch.name,
-                    poster = bestMatch.bestPosterUrl ?: existingItem?.poster,
-                    background = bestMatch.bestBackdropUrl ?: existingItem?.background,
-                    removed = false,
-                    mtime = now,
-                    state = baseState.copy(
-                        lastWatched = now,
-                        timeWatched = 0L,
-                        timeOffset = 0L,
-                        duration = 0L,
-                        flaggedWatched = if (nextEp == null && latestWatched != null) 1 else 0,
-                        videoId = targetEp?.id ?: baseState.videoId,
-                        watched = latestWatched?.id ?: baseState.watched,
-                        season = targetEp?.season ?: baseState.season,
-                        episode = targetEp?.episode ?: baseState.episode
-                    )
-                )
-                updatedLibraryItems[bestMatch.id] = nextItem
-            }
+        } else {
+            emptyList()
         }
-
-        onProgress(CsvImportProgress(processed = grouped.size, total = grouped.size, currentTitle = "Finalisation..."))
-
-        if (updatedWatchedByItem.isNotEmpty() || updatedLibraryItems.isNotEmpty()) {
-            preferences.updateProfileData(profile) { data ->
-                val mergedMap = data.watchedVideos + updatedWatchedByItem
-                if (profile.syncWithStremioCloud) {
-                    data.copy(watchedVideos = mergedMap)
-                } else {
-                    val replacedIds = updatedLibraryItems.keys
-                    val keptProgress = data.watchProgress.filterNot { it.id in replacedIds }
-                    data.copy(
-                        watchedVideos = mergedMap,
-                        watchProgress = keptProgress + updatedLibraryItems.values
-                    )
+        val summary = netflixImporter.import(
+            profile = profile,
+            csvContent = csvContent,
+            addons = addons,
+            existingCloudLibrary = cloudSnapshot,
+            authKey = authKey,
+            nowIso = isoNow(),
+            onProgress = onProgress,
+            onCloudItemsSaved = { savedItems ->
+                cloudLibraryMutex.withLock {
+                    val replacedIds = savedItems.map { it.id }.toSet()
+                    cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id in replacedIds } + savedItems
                 }
             }
-            latestSettings = preferences.current()
-        }
-
-        val syncedToCloud = profile.syncWithStremioCloud && !authKey.isNullOrBlank()
-        if (syncedToCloud && updatedLibraryItems.isNotEmpty()) {
-            val replacedIds = updatedLibraryItems.keys
-            cachedCloudLibrary = cachedCloudLibrary.filterNot { it.id in replacedIds } + updatedLibraryItems.values
-            for (item in updatedLibraryItems.values) {
-                runCatching { stremioApi.putLibraryItem(authKey!!, item) }
-            }
-        }
-
-        return CsvImportSummary(
-            totalRows = grouped.sumOf { it.entries.size },
-            distinctTitles = grouped.size,
-            matchedMovies = matchedMovies,
-            matchedSeries = matchedSeries,
-            markedEpisodes = markedEpisodes,
-            skippedTitles = skippedTitles,
-            syncedToCloud = syncedToCloud
         )
+        latestSettings = preferences.current()
+        return summary
     }
 
     private suspend fun fetchPlatformPools(profile: UserProfile): PlatformPools = coroutineScope {
@@ -2025,11 +2091,6 @@ class FreeFlixRepository(
         val seriesByPlatform: Map<StreamingPlatform, List<MetaPreview>>
     )
 
-    suspend fun loadSimilarTitles(
-        profile: UserProfile,
-        detail: MetaDetail
-    ): List<MetaPreview> = observeSimilarTitles(profile, detail).last().items
-
     fun observeSimilarTitles(
         profile: UserProfile,
         detail: MetaDetail
@@ -2046,8 +2107,14 @@ class FreeFlixRepository(
             } else {
                 detail.genres.firstOrNull { it.isNotBlank() } ?: "Action"
             }
-            val fetched = addonClient.fetchCinemetaCatalog(detail.type, "top", primaryGenre)
-            val fallback = if (fetched.isEmpty()) addonClient.fetchCinemetaCatalog(detail.type, "top") else fetched
+            val fetched = withTimeoutOrNull(5_000L) {
+                addonClient.fetchCinemetaCatalog(detail.type, "top", primaryGenre)
+            }.orEmpty()
+            val fallback = if (fetched.isEmpty()) {
+                withTimeoutOrNull(5_000L) {
+                    addonClient.fetchCinemetaCatalog(detail.type, "top")
+                }.orEmpty()
+            } else fetched
             fallback
                 .filter {
                     it.id != detail.id &&
@@ -2069,15 +2136,24 @@ class FreeFlixRepository(
                 emit(
                     SimilarTitlesEmission(
                         items = candidates.filter { previewAvailabilityKey(it) in snapshot.matchedKeys }.take(14),
-                        scanProgress = if (snapshot.isComplete) null else AvailabilityScanProgress(
-                            checkedCount = snapshot.checkedCount,
-                            totalCount = snapshot.totalCount,
-                            matchedCount = snapshot.matchedKeys.size,
-                            filterLabel = filterLabel
-                        )
+                        scanProgress = toScanProgress(snapshot, filterLabel)
                     )
                 )
             }
+    }
+
+    private fun toScanProgress(
+        snapshot: AvailabilityScanSnapshot,
+        filterLabel: String
+    ): AvailabilityScanProgress? = if (snapshot.isComplete) {
+        null
+    } else {
+        AvailabilityScanProgress(
+            checkedCount = snapshot.checkedCount,
+            totalCount = snapshot.totalCount,
+            matchedCount = snapshot.matchedKeys.size,
+            filterLabel = filterLabel
+        )
     }
 
     private suspend fun ensureAddonsLoaded(): List<InstalledAddon> {

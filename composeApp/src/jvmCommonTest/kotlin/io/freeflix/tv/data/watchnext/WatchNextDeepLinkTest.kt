@@ -66,4 +66,14 @@ class WatchNextDeepLinkTest {
         assertNull(WatchNextDeepLink.parse("velvet://watch?type=movie"))
         assertNull(WatchNextDeepLink.parse("velvet://watch?type=podcast&id=tt123"))
     }
+
+    @Test
+    fun `strips non-http artwork urls from deep link`() {
+        val parsed = WatchNextDeepLink.parse(
+            "velvet://watch?type=movie&id=tt123&poster=file%3A%2F%2F%2Fetc%2Fpasswd&backdrop=content%3A%2F%2Fmedia%2F1"
+        )
+        assertNotNull(parsed)
+        assertNull(parsed!!.posterUrl)
+        assertNull(parsed.backdropUrl)
+    }
 }

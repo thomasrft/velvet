@@ -17,7 +17,6 @@ sealed interface WatchNextProgressAction {
 object WatchNextMapper {
     const val PROVIDER_PREFIX = "velvet:"
     const val MIN_PROGRESS_MS = 15_000L
-    const val LIBRARY_COMPLETION_RATIO = 0.94
     const val PLAYBACK_COMPLETION_RATIO = 0.92
     const val MAX_ITEMS_PER_PROFILE = 10
 

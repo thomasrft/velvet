@@ -1,6 +1,7 @@
 package io.freeflix.tv.data.domain
 
 import io.freeflix.tv.data.model.EpisodeVideo
+import io.freeflix.tv.data.model.MetaPreview
 import java.text.Normalizer
 
 data class ParsedCsvWatchEntry(
@@ -46,14 +47,15 @@ sealed interface CsvImportState {
 object NetflixCsvImporter {
 
     private val seasonRegexes = listOf(
-        Regex("""^(?:Season|Saison|Temporada|Staffel|Stagione)\s+(\d+)$""", RegexOption.IGNORE_CASE),
-        Regex("""^(?:Limited Series|Mini-série|Miniserie)$""", RegexOption.IGNORE_CASE)
+        Regex("""(?iu)^(?:Season|Saison|Temporada|Staffel|Stagione)\s+(\d+)$"""),
+        Regex("""(?iu)^(?:Limited Series|Mini-série|Miniserie)$""")
     )
 
     private val episodePrefixRegex = Regex(
-        """^(?:Episode|Épisode|Episodio|Folge)\s+(\d+)\b""",
-        RegexOption.IGNORE_CASE
+        """(?iu)^(?:Episode|Épisode|Episodio|Folge)\s+(\d+)\b"""
     )
+
+    private val leadingArticleRegex = Regex("""^(?:the|a|an|le|la|les|l)\s+""")
 
     private val trailingPartRegex = Regex("""^(?:Part|Partie)\s+(\d+)$""", RegexOption.IGNORE_CASE)
 
@@ -236,12 +238,12 @@ object NetflixCsvImporter {
         if (entries.isEmpty() || episodes.isEmpty()) return emptyList()
 
         val matched = LinkedHashMap<String, EpisodeVideo>()
-        val bySeasonAndNumber = episodes.associateBy { (it.season ?: 1) to (it.episode ?: -1) }
-        val bySeason = episodes.groupBy { it.season ?: 1 }
+        val bySeasonAndNumber = episodes.associateBy { it.season to it.episode }
+        val bySeason = episodes.groupBy { it.season }
 
         for (entry in entries) {
-            val season = entry.season ?: 1
-            val candidates = bySeason[season].orEmpty().ifEmpty { episodes }
+            val season = entry.season
+            val candidates = if (season != null) bySeason[season].orEmpty() else episodes
             val normalizedEntryTitle = entry.episodeTitle?.let(::normalizeTitle).orEmpty()
 
             var hit: EpisodeVideo? = null
@@ -251,15 +253,13 @@ object NetflixCsvImporter {
                     epNorm == normalizedEntryTitle
                 } ?: candidates.firstOrNull { ep ->
                     val epNorm = normalizeTitle(ep.displayTitle)
-                    epNorm.isNotEmpty() && (
-                        epNorm.contains(normalizedEntryTitle) ||
-                            normalizedEntryTitle.contains(epNorm)
-                        )
+                    containsWholePhrase(epNorm, normalizedEntryTitle) ||
+                        containsWholePhrase(normalizedEntryTitle, epNorm)
                 }
             }
 
             if (hit == null && entry.episodeNumberHint != null) {
-                hit = bySeasonAndNumber[season to entry.episodeNumberHint]
+                hit = bySeasonAndNumber[(season ?: 1) to entry.episodeNumberHint]
             }
 
             if (hit != null) {
@@ -268,8 +268,32 @@ object NetflixCsvImporter {
         }
 
         return matched.values.sortedWith(
-            compareBy<EpisodeVideo>({ it.season ?: Int.MAX_VALUE }, { it.episode ?: Int.MAX_VALUE })
+            compareBy<EpisodeVideo>({ it.season }, { it.episode })
         )
+    }
+
+    fun findBestTitleMatch(displayTitle: String, candidates: List<MetaPreview>): MetaPreview? {
+        if (candidates.isEmpty()) return null
+        val normTarget = normalizeTitle(displayTitle)
+        if (normTarget.isEmpty()) return null
+
+        candidates.firstOrNull { normalizeTitle(it.name) == normTarget }?.let { return it }
+
+        val strippedTarget = stripLeadingArticle(normTarget)
+        if (strippedTarget.isNotEmpty()) {
+            candidates.firstOrNull { stripLeadingArticle(normalizeTitle(it.name)) == strippedTarget }
+                ?.let { return it }
+        }
+        return null
+    }
+
+    private fun stripLeadingArticle(normalizedTitle: String): String {
+        return normalizedTitle.replace(leadingArticleRegex, "").trim()
+    }
+
+    private fun containsWholePhrase(haystack: String, needle: String): Boolean {
+        if (needle.length < 4 || haystack.isEmpty()) return false
+        return Regex("""(?<![a-z0-9])${Regex.escape(needle)}(?![a-z0-9])""").containsMatchIn(haystack)
     }
 
     fun normalizeTitle(input: String): String {

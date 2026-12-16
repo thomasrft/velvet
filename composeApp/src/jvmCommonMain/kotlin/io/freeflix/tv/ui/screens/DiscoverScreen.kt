@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
@@ -64,7 +65,6 @@ import io.freeflix.tv.ui.components.PosterCard
 import io.freeflix.tv.ui.components.TopTenPosterCard
 import io.freeflix.tv.ui.components.rememberKeepInViewBringIntoViewSpec
 import io.freeflix.tv.ui.theme.FreeFlixColors
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 private data class DiscoverRowEntry(
@@ -103,9 +103,9 @@ fun DiscoverScreen(
 
     val rowListStates = remember { mutableMapOf<String, LazyListState>() }
     val rowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val lastFocusedIndexByRow = remember { mutableMapOf<String, Int>() }
+    val lastFocusedIndexByRow = remember { mutableStateMapOf<String, Int>() }
 
-    var onMoveDownFromGenre: (() -> Boolean)? = null
+    val moveDownFromGenreRef = remember { object { var action: (() -> Boolean)? = null } }
 
     fun focusDiscoverRow(
         verticalState: LazyListState,
@@ -300,7 +300,7 @@ fun DiscoverScreen(
                             true
                         }
                         Key.DirectionDown -> {
-                            onMoveDownFromGenre?.invoke() == true
+                            moveDownFromGenreRef.action?.invoke() == true
                         }
                         else -> false
                     }
@@ -361,7 +361,7 @@ fun DiscoverScreen(
                         runCatching { genreRowFocusRequester.requestFocus() }
                         true
                     },
-                    onBindMoveDownFromFilters = { callback -> onMoveDownFromGenre = callback },
+                    onBindMoveDownFromFilters = { callback -> moveDownFromGenreRef.action = callback },
                     onOpenDetail = onOpenDetail
                 )
             }
@@ -387,7 +387,7 @@ fun DiscoverScreen(
                         runCatching { genreRowFocusRequester.requestFocus() }
                         true
                     },
-                    onBindMoveDownFromFilters = { callback -> onMoveDownFromGenre = callback },
+                    onBindMoveDownFromFilters = { callback -> moveDownFromGenreRef.action = callback },
                     onOpenDetail = onOpenDetail
                 )
             }
@@ -409,7 +409,7 @@ fun DiscoverScreen(
             }
 
             feed == null && state.errorMessage != null -> {
-                onMoveDownFromGenre = {
+                moveDownFromGenreRef.action = {
                     runCatching { retryFocusRequester.requestFocus() }
                     true
                 }
@@ -445,63 +445,88 @@ fun DiscoverScreen(
                 val showMovies = state.mediaFilter != DiscoverMediaFilter.SERIES
                 val showSeries = state.mediaFilter != DiscoverMediaFilter.MOVIES
 
-                val filteredForYou = feed.forYouItems.filter {
-                    when (state.mediaFilter) {
-                        DiscoverMediaFilter.ALL -> true
-                        DiscoverMediaFilter.MOVIES -> it.type == "movie"
-                        DiscoverMediaFilter.SERIES -> it.type == "series"
-                    }
-                }
-                val newReleases = when (state.mediaFilter) {
-                    DiscoverMediaFilter.ALL ->
-                        feed.newReleasesMovies.take(12).zip(feed.newReleasesSeries.take(12))
-                            .flatMap { listOf(it.first, it.second) }
-                            .ifEmpty { feed.newReleasesMovies + feed.newReleasesSeries }
-                            .distinctBy { it.id }
-                    DiscoverMediaFilter.MOVIES -> feed.newReleasesMovies
-                    DiscoverMediaFilter.SERIES -> feed.newReleasesSeries
-                }
-                val topRated = when (state.mediaFilter) {
-                    DiscoverMediaFilter.ALL ->
-                        feed.topRatedMovies.take(10).zip(feed.topRatedSeries.take(10))
-                            .flatMap { listOf(it.first, it.second) }
-                            .distinctBy { it.id }
-                    DiscoverMediaFilter.MOVIES -> feed.topRatedMovies
-                    DiscoverMediaFilter.SERIES -> feed.topRatedSeries
-                }
-
-                val platformCondensed = when (state.mediaFilter) {
-                    DiscoverMediaFilter.ALL ->
-                        feed.platformTrendingMovies.zip(feed.platformTrendingSeries)
-                            .flatMap { listOf(it.first, it.second) }
-                            .ifEmpty { feed.platformTrendingMovies + feed.platformTrendingSeries }
-                            .distinctBy { it.id }
-                    DiscoverMediaFilter.MOVIES -> feed.platformTrendingMovies
-                    DiscoverMediaFilter.SERIES -> feed.platformTrendingSeries
-                }
-
-                val filteredSpotlights = feed.genreSpotlights.mapNotNull { row ->
-                    val itemsFiltered = row.items.filter {
+                val filteredForYou = remember(feed, state.mediaFilter) {
+                    feed.forYouItems.filter {
                         when (state.mediaFilter) {
                             DiscoverMediaFilter.ALL -> true
                             DiscoverMediaFilter.MOVIES -> it.type == "movie"
                             DiscoverMediaFilter.SERIES -> it.type == "series"
                         }
                     }
-                    if (itemsFiltered.isEmpty()) null else row.copy(items = itemsFiltered)
+                }
+                val newReleases = remember(feed, state.mediaFilter) {
+                    when (state.mediaFilter) {
+                        DiscoverMediaFilter.ALL ->
+                            feed.newReleasesMovies.take(12).zip(feed.newReleasesSeries.take(12))
+                                .flatMap { listOf(it.first, it.second) }
+                                .ifEmpty { feed.newReleasesMovies + feed.newReleasesSeries }
+                                .distinctBy { it.id }
+                        DiscoverMediaFilter.MOVIES -> feed.newReleasesMovies
+                        DiscoverMediaFilter.SERIES -> feed.newReleasesSeries
+                    }
+                }
+                val topRated = remember(feed, state.mediaFilter) {
+                    when (state.mediaFilter) {
+                        DiscoverMediaFilter.ALL ->
+                            feed.topRatedMovies.take(10).zip(feed.topRatedSeries.take(10))
+                                .flatMap { listOf(it.first, it.second) }
+                                .ifEmpty { feed.topRatedMovies + feed.topRatedSeries }
+                                .distinctBy { it.id }
+                        DiscoverMediaFilter.MOVIES -> feed.topRatedMovies
+                        DiscoverMediaFilter.SERIES -> feed.topRatedSeries
+                    }
                 }
 
-                val feedRowEntries = buildList {
-                    var idx = 0
-                    if (filteredForYou.isNotEmpty()) add(DiscoverRowEntry("fy", idx++, filteredForYou.size))
-                    if (platformCondensed.isNotEmpty()) add(DiscoverRowEntry("pt", idx++, platformCondensed.size))
-                    if (showMovies && feed.topMovies.isNotEmpty()) add(DiscoverRowEntry("t10m", idx++, feed.topMovies.size))
-                    if (showSeries && feed.topSeries.isNotEmpty()) add(DiscoverRowEntry("t10s", idx++, feed.topSeries.size))
-                    if (newReleases.isNotEmpty()) add(DiscoverRowEntry("nr", idx++, newReleases.size))
-                    filteredSpotlights.forEach { spot -> add(DiscoverRowEntry(spot.key, idx++, spot.items.size)) }
-                    if (topRated.isNotEmpty()) add(DiscoverRowEntry("tr", idx, topRated.size))
+                val platformCondensed = remember(feed, state.mediaFilter) {
+                    when (state.mediaFilter) {
+                        DiscoverMediaFilter.ALL ->
+                            feed.platformTrendingMovies.zip(feed.platformTrendingSeries)
+                                .flatMap { listOf(it.first, it.second) }
+                                .ifEmpty { feed.platformTrendingMovies + feed.platformTrendingSeries }
+                                .distinctBy { it.id }
+                        DiscoverMediaFilter.MOVIES -> feed.platformTrendingMovies
+                        DiscoverMediaFilter.SERIES -> feed.platformTrendingSeries
+                    }
                 }
-                val feedPosByKey = feedRowEntries.withIndex().associate { (pos, e) -> e.key to pos }
+
+                val filteredSpotlights = remember(feed, state.mediaFilter) {
+                    feed.genreSpotlights.mapNotNull { row ->
+                        val itemsFiltered = row.items.filter {
+                            when (state.mediaFilter) {
+                                DiscoverMediaFilter.ALL -> true
+                                DiscoverMediaFilter.MOVIES -> it.type == "movie"
+                                DiscoverMediaFilter.SERIES -> it.type == "series"
+                            }
+                        }
+                        if (itemsFiltered.isEmpty()) null else row.copy(items = itemsFiltered)
+                    }
+                }
+
+                val feedRowEntries = remember(
+                    filteredForYou,
+                    platformCondensed,
+                    showMovies,
+                    showSeries,
+                    feed.topMovies,
+                    feed.topSeries,
+                    newReleases,
+                    filteredSpotlights,
+                    topRated
+                ) {
+                    buildList {
+                        var idx = 0
+                        if (filteredForYou.isNotEmpty()) add(DiscoverRowEntry("fy", idx++, filteredForYou.size))
+                        if (platformCondensed.isNotEmpty()) add(DiscoverRowEntry("pt", idx++, platformCondensed.size))
+                        if (showMovies && feed.topMovies.isNotEmpty()) add(DiscoverRowEntry("t10m", idx++, feed.topMovies.size))
+                        if (showSeries && feed.topSeries.isNotEmpty()) add(DiscoverRowEntry("t10s", idx++, feed.topSeries.size))
+                        if (newReleases.isNotEmpty()) add(DiscoverRowEntry("nr", idx++, newReleases.size))
+                        filteredSpotlights.forEach { spot -> add(DiscoverRowEntry(spot.key, idx++, spot.items.size)) }
+                        if (topRated.isNotEmpty()) add(DiscoverRowEntry("tr", idx, topRated.size))
+                    }
+                }
+                val feedPosByKey = remember(feedRowEntries) {
+                    feedRowEntries.withIndex().associate { (pos, e) -> e.key to pos }
+                }
 
                 if (feedRowEntries.isEmpty()) {
                     val scan = state.availabilityScan
@@ -531,7 +556,7 @@ fun DiscoverScreen(
                     }
                 } else {
                     val feedListState = rememberLazyListState()
-                    onMoveDownFromGenre = {
+                    moveDownFromGenreRef.action = {
                         focusDiscoverRow(feedListState, feedRowEntries, 0)
                         true
                     }

@@ -1,6 +1,7 @@
 package io.freeflix.tv.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -27,12 +28,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -83,13 +86,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import io.freeflix.tv.data.domain.StreamingPlatform
 import io.freeflix.tv.data.domain.WatchedStateHelper
 import io.freeflix.tv.data.model.LibraryItem
 import io.freeflix.tv.data.model.MetaPreview
 import io.freeflix.tv.data.model.UserProfile
-import io.freeflix.tv.data.prefs.TrailerAutoplayMode
 import io.freeflix.tv.data.repository.AvailabilityScanProgress
-import io.freeflix.tv.ui.screens.TrailerBackdropPlayer
 import io.freeflix.tv.ui.theme.FreeFlixColors
 import kotlin.math.abs
 
@@ -298,37 +300,63 @@ fun TopNavBar(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        FreeFlixColors.Background.copy(alpha = 0.94f),
-                        FreeFlixColors.Background.copy(alpha = 0.72f),
+                        FreeFlixColors.Background.copy(alpha = 0.88f),
+                        FreeFlixColors.Background.copy(alpha = 0.52f),
                         Color.Transparent
                     )
                 )
             )
-            .padding(horizontal = 48.dp, vertical = 18.dp),
+            .padding(horizontal = 48.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(28.dp)
-        ) {
-            Text(
-                text = "VELVET",
-                color = FreeFlixColors.VelvetGold,
-                fontSize = 25.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 4.sp
-            )
+        Text(
+            text = "VELVET",
+            color = FreeFlixColors.VelvetGold,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 4.sp
+        )
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                visibleTabs.forEachIndexed { idx, tab ->
-                    val isSelected = tab == selectedTab
-                    FreeFlixFocusableSurface(
-                        onClick = { onSelectTab(tab) },
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color(0xC8140F13))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(28.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            visibleTabs.forEachIndexed { idx, tab ->
+                val isSelected = tab == selectedTab
+                var isTabFocused by remember { mutableStateOf(false) }
+                val tabScale by animateFloatAsState(
+                    targetValue = if (isTabFocused) 1.03f else 1f,
+                    animationSpec = tween(durationMillis = 120)
+                )
+                val tabBg by animateColorAsState(
+                    targetValue = when {
+                        isTabFocused -> Color.White
+                        isSelected -> Color.White.copy(alpha = 0.16f)
+                        else -> Color.Transparent
+                    },
+                    animationSpec = tween(durationMillis = 140)
+                )
+                val tabFg by animateColorAsState(
+                    targetValue = when {
+                        isTabFocused -> Color.Black
+                        isSelected -> Color.White
+                        else -> FreeFlixColors.TextSecondary
+                    },
+                    animationSpec = tween(durationMillis = 140)
+                )
+                val interactionSource = remember { MutableInteractionSource() }
+                val tabShape = RoundedCornerShape(24.dp)
+
+                CompositionLocalProvider(LocalContentColor provides tabFg) {
+                    Row(
                         modifier = Modifier
+                            .zIndex(if (isTabFocused) 1f else 0f)
                             .focusProperties { this.canFocus = canFocus }
                             .let { base ->
                                 if (idx == selectedIdx && firstTabFocusRequester != null) {
@@ -336,37 +364,40 @@ fun TopNavBar(
                                 } else {
                                     base
                                 }
-                            },
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = if (isSelected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
-                        focusedContainerColor = Color.White,
-                        contentColor = if (isSelected) Color.White else FreeFlixColors.TextSecondary,
-                        focusedContentColor = Color.Black,
-                        focusScale = 1.05f
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = tab.label,
-                                fontSize = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                            if (tab == TopTab.SETTINGS && hasAppUpdate) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(FreeFlixColors.VelvetGold)
-                                )
                             }
+                            .onFocusChanged { isTabFocused = it.isFocused }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onSelectTab(tab) }
+                            )
+                            .graphicsLayer {
+                                scaleX = tabScale
+                                scaleY = tabScale
+                            }
+                            .clip(tabShape)
+                            .background(tabBg, tabShape)
+                            .padding(horizontal = 15.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = tab.label,
+                            fontSize = 14.sp,
+                            fontWeight = if (isSelected || isTabFocused) FontWeight.Bold else FontWeight.Medium
+                        )
+                        if (tab == TopTab.SETTINGS && hasAppUpdate) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(FreeFlixColors.VelvetGold)
+                            )
                         }
                     }
                 }
@@ -377,7 +408,9 @@ fun TopNavBar(
             profile = activeProfile,
             isPinLocked = isPinLocked,
             onClick = onProfileClick,
-            modifier = Modifier.focusProperties { this.canFocus = canFocus }
+            modifier = Modifier
+                .focusProperties { this.canFocus = canFocus }
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
         )
     }
 }
@@ -431,7 +464,7 @@ fun ProfilePillButton(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(24.dp),
-        containerColor = Color.White.copy(alpha = 0.12f),
+        containerColor = Color(0xC8140F13),
         focusedContainerColor = Color.White,
         contentColor = Color.White,
         focusedContentColor = Color.Black,
@@ -543,63 +576,23 @@ fun BottomNavBar(
 fun HeroBanner(
     item: MetaPreview,
     isInMyList: Boolean,
-    isCompact: Boolean,
     onPlayClick: () -> Unit,
     onDetailsClick: () -> Unit,
     onToggleMyList: () -> Unit,
-    modifier: Modifier = Modifier,
-    playFocusRequester: FocusRequester? = null,
-    onMoveDown: (() -> Boolean)? = null,
-    onMoveUp: (() -> Boolean)? = null,
-    trailerYoutubeIds: List<String> = emptyList(),
-    trailerActive: Boolean = false,
-    trailerAutoplayMode: TrailerAutoplayMode = TrailerAutoplayMode.WITH_SOUND
+    modifier: Modifier = Modifier
 ) {
-    val bannerHeight = if (isCompact) 470.dp else 320.dp
-    var trailerPlaying by remember(item.id) { mutableStateOf(false) }
-    var trailerMuted by remember(item.id, trailerAutoplayMode) {
-        mutableStateOf(trailerAutoplayMode == TrailerAutoplayMode.MUTED)
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(bannerHeight)
+            .height(470.dp)
     ) {
         AsyncImage(
-            model = if (isCompact) (item.bestPosterUrl ?: item.bestBackdropUrl) else item.bestBackdropUrl,
+            model = item.bestPosterUrl ?: item.bestBackdropUrl,
             contentDescription = item.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
 
-        if (trailerYoutubeIds.isNotEmpty()) {
-            TrailerBackdropPlayer(
-                youtubeIds = trailerYoutubeIds,
-                active = trailerActive && !isCompact && trailerAutoplayMode != TrailerAutoplayMode.OFF,
-                muted = trailerMuted,
-                dwellMs = 1_800L,
-                onPlayingChanged = { trailerPlaying = it },
-                onAutoMuted = { trailerMuted = true },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        if (!isCompact) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                FreeFlixColors.Background.copy(alpha = 0.96f),
-                                FreeFlixColors.Background.copy(alpha = 0.72f),
-                                FreeFlixColors.Background.copy(alpha = 0.18f)
-                            )
-                        )
-                    )
-            )
-        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -614,15 +607,12 @@ fun HeroBanner(
                 )
         )
 
-        val horizontalPadding = if (isCompact) 18.dp else 48.dp
-        val contentFraction = if (isCompact) 1f else 0.60f
-
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = horizontalPadding, bottom = 20.dp, end = horizontalPadding)
-                .fillMaxWidth(contentFraction),
-            verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)
+                .padding(start = 18.dp, bottom = 20.dp, end = 18.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (!item.logo.isNullOrBlank()) {
                 AsyncImage(
@@ -631,14 +621,14 @@ fun HeroBanner(
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.CenterStart,
                     modifier = Modifier
-                        .height(if (isCompact) 58.dp else 64.dp)
+                        .height(58.dp)
                         .fillMaxWidth(0.75f)
                 )
             } else {
                 Text(
                     text = item.name,
                     color = FreeFlixColors.TextPrimary,
-                    fontSize = if (isCompact) 28.sp else 34.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -667,23 +657,14 @@ fun HeroBanner(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                if (!isCompact && item.genres.isNotEmpty()) {
-                    Text(
-                        text = item.genres.take(3).joinToString(" · "),
-                        color = FreeFlixColors.TextSecondary,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
             item.description?.takeIf { it.isNotBlank() }?.let { desc ->
                 Text(
                     text = desc,
                     color = FreeFlixColors.TextSecondary,
-                    fontSize = if (isCompact) 13.sp else 14.sp,
-                    lineHeight = if (isCompact) 18.sp else 20.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -694,18 +675,7 @@ fun HeroBanner(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = (if (isCompact) Modifier.fillMaxWidth() else Modifier)
-                    .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown) {
-                            when (event.key) {
-                                Key.DirectionDown -> onMoveDown?.invoke() == true
-                                Key.DirectionUp -> onMoveUp?.invoke() == true
-                                else -> false
-                            }
-                        } else {
-                            false
-                        }
-                    }
+                modifier = Modifier.fillMaxWidth()
             ) {
                 FreeFlixButton(
                     onClick = onPlayClick,
@@ -713,8 +683,7 @@ fun HeroBanner(
                     focusedContainerColor = FreeFlixColors.NetflixRedBright,
                     contentColor = Color.White,
                     focusedContentColor = Color.White,
-                    modifier = (if (isCompact) Modifier.weight(1f) else Modifier)
-                        .let { base -> if (playFocusRequester != null) base.focusRequester(playFocusRequester) else base }
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
@@ -741,14 +710,6 @@ fun HeroBanner(
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
-                    if (!isCompact) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Plus d'infos",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
                 }
 
                 FreeFlixButton(
@@ -761,40 +722,6 @@ fun HeroBanner(
                     Icon(
                         imageVector = if (isInMyList) Icons.Rounded.Check else Icons.Rounded.Add,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    if (!isCompact) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isInMyList) "Dans ma liste" else "Ma liste",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-        }
-
-        if (trailerPlaying && !isCompact) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = horizontalPadding, bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BadgePill(text = "BANDE-ANNONCE")
-                FreeFlixButton(
-                    onClick = { trailerMuted = !trailerMuted },
-                    containerColor = Color.Black.copy(alpha = 0.65f),
-                    focusedContainerColor = Color.White,
-                    contentColor = Color.White,
-                    focusedContentColor = Color.Black,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (trailerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = if (trailerMuted) "Activer le son" else "Couper le son",
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -822,7 +749,7 @@ fun PosterCard(
     )
     val contentAlpha = if (dimmed && !isFocused) 0.48f else 1f
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(11.dp)
 
     Column(
         modifier = modifier
@@ -943,7 +870,7 @@ fun TopTenPosterCard(
         animationSpec = tween(durationMillis = 120)
     )
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(11.dp)
 
     Row(
         modifier = modifier.zIndex(if (isFocused) 1f else 0f),
@@ -1050,7 +977,7 @@ fun ContinueWatchingCard(
         animationSpec = tween(durationMillis = 120)
     )
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(11.dp)
     val isQueuedNext = remember(item) { WatchedStateHelper.isQueuedNextEpisode(item) }
     val progress = remember(item, isQueuedNext) {
         if (isQueuedNext) 0f
@@ -1146,6 +1073,22 @@ fun ContinueWatchingCard(
             }
 
             if (!isQueuedNext) {
+                val remainingMs = (item.state.duration - item.state.timeOffset).coerceAtLeast(0L)
+                val remainingMin = (remainingMs / 60_000L).toInt()
+                if (item.state.duration > 0L && remainingMin >= 1) {
+                    Text(
+                        text = "${remainingMin} min rest.",
+                        color = FreeFlixColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 8.dp, bottom = 10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -1172,6 +1115,201 @@ fun ContinueWatchingCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun LandscapeBackdropCard(
+    title: String,
+    backdropUrl: String?,
+    subtitle: String? = null,
+    badgeText: String? = null,
+    cardWidth: Dp = 248.dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.06f else 1f,
+        animationSpec = tween(durationMillis = 120)
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(12.dp)
+
+    Box(
+        modifier = modifier
+            .zIndex(if (isFocused) 1f else 0f)
+            .width(cardWidth)
+            .aspectRatio(16f / 9f)
+            .onFocusChanged { isFocused = it.isFocused }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(FreeFlixColors.CardSurface, shape)
+            .border(
+                width = 2.5.dp,
+                color = if (isFocused) Color.White else Color.Transparent,
+                shape = shape
+            )
+            .clip(shape)
+    ) {
+        if (!backdropUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.28f),
+                            Color.Black.copy(alpha = 0.88f)
+                        )
+                    )
+                )
+        )
+
+        if (!badgeText.isNullOrBlank()) {
+            Text(
+                text = badgeText,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = FreeFlixColors.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlatformHubStrip(
+    isCompact: Boolean,
+    listState: LazyListState = rememberLazyListState(),
+    anchorIndex: Int = 0,
+    rowFocusRequester: FocusRequester? = null,
+    onPlatformFocused: (Int, StreamingPlatform) -> Unit = { _, _ -> },
+    onSelectPlatform: (StreamingPlatform) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val platforms = StreamingPlatform.entries
+    val horizontalPad = if (isCompact) 18.dp else 48.dp
+    val tileWidth = if (isCompact) 132.dp else 164.dp
+    val tileHeight = if (isCompact) 46.dp else 54.dp
+
+    LazyRow(
+        state = listState,
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 14.dp)
+    ) {
+        itemsIndexed(platforms, key = { _, p -> "hub_${p.catalogId}" }) { idx, platform ->
+            var isFocused by remember { mutableStateOf(false) }
+            val scale by animateFloatAsState(
+                targetValue = if (isFocused) 1.06f else 1f,
+                animationSpec = tween(durationMillis = 120)
+            )
+            val interactionSource = remember { MutableInteractionSource() }
+            val accent = Color(platform.accentHex)
+            val shape = RoundedCornerShape(12.dp)
+            val itemModifier = Modifier
+                .zIndex(if (isFocused) 1f else 0f)
+                .width(tileWidth)
+                .height(tileHeight)
+                .let { base ->
+                    if (idx == anchorIndex && rowFocusRequester != null) {
+                        base.focusRequester(rowFocusRequester)
+                    } else base
+                }
+                .onFocusChanged { focusState ->
+                    isFocused = focusState.isFocused
+                    if (focusState.isFocused) {
+                        onPlatformFocused(idx, platform)
+                    }
+                }
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = { onSelectPlatform(platform) }
+                )
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF1A1318),
+                            accent.copy(alpha = if (isFocused) 0.44f else 0.24f)
+                        )
+                    ),
+                    shape = shape
+                )
+                .border(
+                    width = if (isFocused) 2.5.dp else 1.dp,
+                    color = if (isFocused) Color.White else accent.copy(alpha = 0.45f),
+                    shape = shape
+                )
+                .clip(shape)
+
+            Box(
+                modifier = itemModifier,
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = platform.displayName,
+                    color = Color.White,
+                    fontSize = if (isCompact) 13.sp else 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

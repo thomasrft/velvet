@@ -1,8 +1,20 @@
 package io.freeflix.tv.data.domain
 
+import io.freeflix.tv.data.model.SeriesTrackPreference
+import io.freeflix.tv.data.prefs.PreferredAudioMode
 import io.freeflix.tv.data.prefs.PreferredLanguage
 import java.util.Locale
 import kotlin.math.abs
+
+data class ResolvedAudioSubPrefs(
+    val savedAudioLang: String?,
+    val savedAudioLabel: String?,
+    val preferTargetAudio: Boolean,
+    val shouldAutoSubPreferred: Boolean
+) {
+    val preferFrenchAudio: Boolean get() = preferTargetAudio
+    val shouldAutoSubFrench: Boolean get() = shouldAutoSubPreferred
+}
 
 data class SubtitleTrackCandidate(
     val index: Int,
@@ -18,14 +30,44 @@ data class SubtitleTrackCandidate(
 object SubtitleTrackSelector {
 
     private val FORCED_REGEX = Regex(
-        """\b(forced|forc[eé]s?|signs?\s*(&|and|et)?\s*songs?)\b""",
-        RegexOption.IGNORE_CASE
+        """(?iu)\b(forced|forc[eé]e?s?|signs?\s*(&|and|et)?\s*songs?)\b"""
     )
 
     private val SDH_REGEX = Regex(
         """\b(sdh|hi|cc|hearing\s*impaired|malentendants?|sourds?)\b""",
         RegexOption.IGNORE_CASE
     )
+
+    fun resolveAudioSubtitlePrefs(
+        preferredAudioMode: PreferredAudioMode,
+        autoSubtitlesEnabled: Boolean,
+        isOriginalPreferredLanguage: Boolean,
+        preferredLanguage: PreferredLanguage = PreferredLanguage.FRENCH,
+        seriesTrackPref: SeriesTrackPreference? = null
+    ): ResolvedAudioSubPrefs {
+        val savedAudioLang = seriesTrackPref?.audioLanguage?.trim()?.takeIf { it.isNotEmpty() }
+        val savedAudioLabel = seriesTrackPref?.audioTrackLabel?.trim()?.takeIf { it.isNotEmpty() }
+        val savedMatchesPref = isLanguageMatch(savedAudioLang, savedAudioLabel, preferredLanguage)
+        val savedPrefersTarget = savedMatchesPref ||
+            seriesTrackPref?.preferredStreamAudioMode.equals("VF", ignoreCase = true)
+        val savedPrefersOther = ((savedAudioLang != null || savedAudioLabel != null) && !savedMatchesPref) ||
+            seriesTrackPref?.preferredStreamAudioMode.equals("VOSTFR", ignoreCase = true)
+        val preferTargetAudio = when {
+            savedPrefersTarget -> true
+            savedPrefersOther -> false
+            else -> preferredAudioMode == PreferredAudioMode.VF ||
+                (isOriginalPreferredLanguage && preferredAudioMode != PreferredAudioMode.ORIGINAL_ONLY)
+        }
+        val shouldAutoSubPreferred = preferredAudioMode != PreferredAudioMode.ORIGINAL_ONLY &&
+            autoSubtitlesEnabled &&
+            !preferTargetAudio
+        return ResolvedAudioSubPrefs(
+            savedAudioLang = savedAudioLang,
+            savedAudioLabel = savedAudioLabel,
+            preferTargetAudio = preferTargetAudio,
+            shouldAutoSubPreferred = shouldAutoSubPreferred
+        )
+    }
 
     fun isFrenchLanguage(code: String?, label: String? = null): Boolean =
         isLanguageMatch(code, label, PreferredLanguage.FRENCH)

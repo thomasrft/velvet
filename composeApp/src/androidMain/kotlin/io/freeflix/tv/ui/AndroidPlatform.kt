@@ -12,36 +12,25 @@ import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,20 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -76,7 +52,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -90,9 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -101,13 +74,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -136,24 +110,23 @@ import androidx.media3.ui.SubtitleView
 import io.freeflix.tv.data.api.SkipSegment
 import io.freeflix.tv.data.api.SkipSegmentClient
 import io.freeflix.tv.data.api.SkipSegmentType
+import io.freeflix.tv.data.api.suspendRunCatching
 import io.freeflix.tv.data.domain.DisplayFrameRateMatcher
 import io.freeflix.tv.data.domain.DisplayModeCandidate
+import io.freeflix.tv.data.domain.StreamSelector
 import io.freeflix.tv.data.domain.SubtitleTrackCandidate
 import io.freeflix.tv.data.domain.SubtitleTrackSelector
 import io.freeflix.tv.data.domain.WatchedStateHelper
-import io.freeflix.tv.data.model.CastMember
 import io.freeflix.tv.data.model.EpisodeVideo
 import io.freeflix.tv.data.model.SeriesTrackPreference
 import io.freeflix.tv.data.model.SubtitleOption
 import io.freeflix.tv.data.prefs.AutoFrameRateMode
 import io.freeflix.tv.data.prefs.PreferredAudioMode
-import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.SubtitleBackgroundStyle
 import io.freeflix.tv.data.prefs.SubtitleStyleConfig
 import io.freeflix.tv.data.prefs.UserSettings
 import io.freeflix.tv.data.repository.ResolvedPlaybackTarget
 import io.freeflix.tv.ui.PlaybackSession
-import io.freeflix.tv.ui.components.BadgePill
 import io.freeflix.tv.ui.components.FreeFlixButton
 import io.freeflix.tv.ui.theme.FreeFlixColors
 import kotlinx.coroutines.Dispatchers
@@ -188,10 +161,19 @@ actual fun rememberCsvFilePicker(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            runCatching {
+            suspendRunCatching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
+                    val maxCsvBytes = 10 * 1024 * 1024
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val buf = ByteArray(maxCsvBytes + 1)
+                        var total = 0
+                        while (total < buf.size) {
+                            val read = stream.read(buf, total, buf.size - total)
+                            if (read <= 0) break
+                            total += read
+                        }
+                        if (total > maxCsvBytes) error("Fichier CSV trop volumineux (max 10 Mo).")
+                        String(buf, 0, total, Charsets.UTF_8)
                     } ?: error("Impossible de lire le fichier sélectionné.")
                 }
             }.onSuccess { text ->
@@ -386,17 +368,14 @@ actual fun FreeFlixPlayerScreen(
     var playerWidthPx by remember { mutableIntStateOf(0) }
     var playerHeightPx by remember { mutableIntStateOf(0) }
 
-    val initialSeriesOffsetMs = if (target.type == "series") seriesTrackPref?.subtitleOffsetMs ?: 0L else 0L
-    val targetLang = settings.preferredLanguage
-    val preferTargetAudio = settings.preferredAudioMode == PreferredAudioMode.VF ||
-        (target.isOriginalPreferredLanguage && settings.preferredAudioMode != PreferredAudioMode.ORIGINAL_ONLY)
-    val shouldAutoSubTarget = settings.autoSubtitlesFrench &&
-        settings.preferredAudioMode == PreferredAudioMode.VOSTFR &&
-        !preferTargetAudio
+    val latestTrackPref by rememberUpdatedState(seriesTrackPref)
+    val initialSeriesOffsetMs = seriesTrackPref?.subtitleOffsetMs ?: 0L
+    var pendingSeekPosMs by remember(target.videoId) { mutableLongStateOf(target.resumeOffsetMs) }
     var userOverrodeSubtitles by remember(target.videoId) {
-        mutableStateOf(target.type == "series" && seriesTrackPref?.subtitlesDisabled != null)
+        mutableStateOf(seriesTrackPref?.subtitlesDisabled != null)
     }
     var autoSelectedSubScore by remember(target.videoId, activeStreamIndex) { mutableIntStateOf(Int.MIN_VALUE) }
+    var appliedSavedAudioOverride by remember(target.videoId, activeStreamIndex) { mutableStateOf(false) }
     var subtitleOffsetMs by remember(target.videoId) { mutableLongStateOf(initialSeriesOffsetMs) }
     val subtitleOffsetMsRef = remember { AtomicLong(initialSeriesOffsetMs) }
 
@@ -406,8 +385,16 @@ actual fun FreeFlixPlayerScreen(
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
     val timelineFocusRequester = remember { FocusRequester() }
+    val subtitlesBtnFocusRequester = remember { FocusRequester() }
+    val audioBtnFocusRequester = remember { FocusRequester() }
+    val sourcesBtnFocusRequester = remember { FocusRequester() }
+    val episodesBtnFocusRequester = remember { FocusRequester() }
     var isTimelineScrubbing by remember { mutableStateOf(false) }
     var osdInitialFocus by remember { mutableStateOf(OsdInitialFocus.PLAY_PAUSE) }
+    var lastModalOpened by remember { mutableStateOf(AndroidPlayerModal.NONE) }
+    var lastModalDismissedAtMs by remember { mutableLongStateOf(0L) }
+    var swallowNextCenterKeyUp by remember { mutableStateOf(false) }
+    var swallowNextBackKeyUp by remember { mutableStateOf(false) }
 
     val nextReleasedEpisode = remember(target.episodes, target.videoId) {
         WatchedStateHelper.findNextReleasedEpisode(target.episodes, target.videoId)
@@ -420,15 +407,30 @@ actual fun FreeFlixPlayerScreen(
     val hasNextEpisode = nextReleasedEpisode != null
     val currentBingeGroup = currentStreamOption?.stream?.behaviorHints?.bingeGroup
 
-    DisposableEffect(Unit) {
+    DisposableEffect(isCompact) {
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val insetsController = if (isCompact && window != null) {
+            WindowCompat.getInsetsController(window, window.decorView)?.apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        } else null
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && window != null) {
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            if (window != null) {
                 val lp = window.attributes
-                if (lp.preferredDisplayModeId != 0) {
+                var changed = false
+                if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    changed = true
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && lp.preferredDisplayModeId != 0) {
                     lp.preferredDisplayModeId = 0
+                    changed = true
+                }
+                if (changed) {
                     window.attributes = lp
                 }
             }
@@ -637,32 +639,41 @@ actual fun FreeFlixPlayerScreen(
         }
     }
 
-    LaunchedEffect(target.videoId, targetLang, preferTargetAudio, shouldAutoSubTarget, seriesTrackPref) {
-        val seriesAudio = if (target.type == "series") {
-            seriesTrackPref?.audioLanguage?.trim()?.takeIf { it.isNotEmpty() }
-        } else null
-        val seriesSubDisabled = if (target.type == "series") seriesTrackPref?.subtitlesDisabled else null
-        val seriesSubLang = if (target.type == "series") {
-            seriesTrackPref?.subtitleLanguage?.trim()?.takeIf { it.isNotEmpty() }
-        } else null
+    LaunchedEffect(target.videoId, activeStreamIndex) {
+        val targetLang = settings.preferredLanguage
+        val pref = latestTrackPref
+        val resolvedAudioSub = SubtitleTrackSelector.resolveAudioSubtitlePrefs(
+            preferredAudioMode = settings.preferredAudioMode,
+            autoSubtitlesEnabled = settings.autoSubtitlesFrench,
+            isOriginalPreferredLanguage = target.isOriginalPreferredLanguage,
+            preferredLanguage = targetLang,
+            seriesTrackPref = pref
+        )
+        val prefAudio = resolvedAudioSub.savedAudioLang
+        val effectivePreferTarget = resolvedAudioSub.preferTargetAudio
+        val effectiveAutoSubTarget = resolvedAudioSub.shouldAutoSubPreferred
+
+        val prefSubDisabled = pref?.subtitlesDisabled
+        val prefSubLang = pref?.subtitleLanguage?.trim()?.takeIf { it.isNotEmpty() }
 
         val params = trackSelector.buildUponParameters()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setPreferredAudioLanguage(
-                seriesAudio ?: if (preferTargetAudio) targetLang.iso639_1 else "en"
+                prefAudio ?: if (effectivePreferTarget) targetLang.iso639_1 else "en"
             )
             .apply {
                 when {
-                    seriesSubDisabled == true -> {
+                    prefSubDisabled == true -> {
                         userOverrodeSubtitles = true
                         setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     }
-                    seriesSubLang != null -> {
+                    prefSubLang != null -> {
                         userOverrodeSubtitles = true
                         setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        setPreferredTextLanguage(seriesSubLang)
+                        setPreferredTextLanguage(prefSubLang)
                         setSelectUndeterminedTextLanguage(true)
                     }
-                    shouldAutoSubTarget -> {
+                    effectiveAutoSubTarget -> {
                         setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         setPreferredTextLanguage(targetLang.iso639_1)
                         setSelectUndeterminedTextLanguage(true)
@@ -702,7 +713,7 @@ actual fun FreeFlixPlayerScreen(
                 .setLanguage(
                     sub.langCode.ifBlank {
                         when {
-                            sub.isPreferred -> targetLang.iso639_1
+                            sub.isPreferred -> settings.preferredLanguage.iso639_1
                             sub.isFrench -> "fr"
                             else -> "und"
                         }
@@ -720,8 +731,8 @@ actual fun FreeFlixPlayerScreen(
 
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem)
         exoPlayer.setMediaSource(mediaSource)
-        if (target.resumeOffsetMs > 5_000L && fallbackAttempts == 0) {
-            exoPlayer.seekTo(target.resumeOffsetMs)
+        if (pendingSeekPosMs > 5_000L) {
+            exoPlayer.seekTo(pendingSeekPosMs)
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -769,7 +780,7 @@ actual fun FreeFlixPlayerScreen(
                     val rawLabel: String,
                     val badge: String,
                     val isEmbedded: Boolean,
-                    val isPreferred: Boolean,
+                    val isFrench: Boolean,
                     val isForced: Boolean,
                     val isDefault: Boolean,
                     val isSdh: Boolean,
@@ -809,10 +820,11 @@ actual fun FreeFlixPlayerScreen(
                                 isForcedFlag = (fmt.selectionFlags and C.SELECTION_FLAG_FORCED) != 0,
                                 label = fmt.label
                             )
+                            val targetLang = settings.preferredLanguage
                             val isSdh = SubtitleTrackSelector.isSdhSubtitle(fmt.label)
                             val isDefault = (fmt.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0
                             val isBitmap = !SubtitleTrackSelector.isTextBasedSubtitle(fmt.sampleMimeType)
-                            val isPref = SubtitleTrackSelector.isLanguageMatch(fmt.language, fmt.label, targetLang)
+                            val isFr = SubtitleTrackSelector.isLanguageMatch(fmt.language, fmt.label, targetLang)
 
                             val cleanLabel = if (isExternal) {
                                 fmt.label?.takeIf { it.isNotBlank() }
@@ -846,7 +858,7 @@ actual fun FreeFlixPlayerScreen(
                                 rawLabel = cleanLabel,
                                 badge = badge,
                                 isEmbedded = isEmbedded,
-                                isPreferred = isPref,
+                                isFrench = isFr,
                                 isForced = isForced,
                                 isDefault = isDefault,
                                 isSdh = isSdh,
@@ -861,7 +873,7 @@ actual fun FreeFlixPlayerScreen(
                 }
 
                 val sortedEntries = rawTexts.sortedWith(
-                    compareByDescending<RawTextEntry> { it.isPreferred }
+                    compareByDescending<RawTextEntry> { it.isFrench }
                         .thenByDescending { it.isEmbedded }
                         .thenBy { it.originalIndex }
                 )
@@ -881,13 +893,44 @@ actual fun FreeFlixPlayerScreen(
                 audioTracks = audios
                 textTracks = sortedTracks
 
-                val isTargetAudioSelected = selectedAudioLang != null &&
-                    SubtitleTrackSelector.isLanguageMatch(selectedAudioLang, null, targetLang)
+                val targetLang = settings.preferredLanguage
+                val savedPref = latestTrackPref
+                val savedLabel = savedPref?.audioTrackLabel?.trim()?.takeIf { it.isNotEmpty() }
+                val savedLang = savedPref?.audioLanguage?.trim()?.takeIf { it.isNotEmpty() }
+                if (!appliedSavedAudioOverride && audios.isNotEmpty() && (savedLabel != null || savedLang != null)) {
+                    appliedSavedAudioOverride = true
+                    val savedIsTarget = SubtitleTrackSelector.isLanguageMatch(savedLang, savedLabel, targetLang)
+                    val matched = audios.firstOrNull { a ->
+                        savedLabel != null && a.label.equals(savedLabel, ignoreCase = true)
+                    } ?: audios.firstOrNull { a ->
+                        if (savedIsTarget) SubtitleTrackSelector.isLanguageMatch(a.languageCode, a.label, targetLang)
+                        else savedLang != null && a.languageCode?.equals(savedLang, ignoreCase = true) == true
+                    }
+                    if (matched != null && !matched.selected && matched.group != null) {
+                        trackSelector.parameters = trackSelector.buildUponParameters()
+                            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                            .addOverride(TrackSelectionOverride(matched.group.mediaTrackGroup, matched.trackIndex))
+                            .build()
+                        return
+                    }
+                }
+
+                val normalizedAudioLang = selectedAudioLang?.trim()?.lowercase(Locale.ROOT)
+                val isTargetAudioSelected = SubtitleTrackSelector.isLanguageMatch(normalizedAudioLang, null, targetLang)
+                val effectivePreferTarget = SubtitleTrackSelector.resolveAudioSubtitlePrefs(
+                    preferredAudioMode = settings.preferredAudioMode,
+                    autoSubtitlesEnabled = settings.autoSubtitlesFrench,
+                    isOriginalPreferredLanguage = target.isOriginalPreferredLanguage,
+                    preferredLanguage = targetLang,
+                    seriesTrackPref = savedPref
+                ).preferTargetAudio
                 if (!userOverrodeSubtitles &&
-                    selectedAudioLang != null &&
-                    settings.preferredAudioMode == PreferredAudioMode.VOSTFR
+                    normalizedAudioLang != null &&
+                    !effectivePreferTarget
                 ) {
-                    val shouldDisableText = isTargetAudioSelected || !settings.autoSubtitlesFrench
+                    val shouldDisableText = isTargetAudioSelected ||
+                        !settings.autoSubtitlesFrench ||
+                        settings.preferredAudioMode == PreferredAudioMode.ORIGINAL_ONLY
                     val currentlyDisabled = trackSelector.parameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
                     if (shouldDisableText) {
                         if (!currentlyDisabled) {
@@ -936,6 +979,7 @@ actual fun FreeFlixPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (fallbackAttempts < 2 && activeStreamIndex + 1 < options.size) {
+                    pendingSeekPosMs = maxOf(exoPlayer.currentPosition, pendingSeekPosMs)
                     fallbackAttempts++
                     activeStreamIndex++
                 } else {
@@ -947,7 +991,9 @@ actual fun FreeFlixPlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            onSyncProgress(target, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            if (exoPlayer.currentPosition > 5_000L) {
+                onSyncProgress(target, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -1059,16 +1105,31 @@ actual fun FreeFlixPlayerScreen(
         if (!isCompact) {
             if (osdVisible && activeModal == AndroidPlayerModal.NONE) {
                 withFrameNanos { }
-                val targetRequester = if (osdInitialFocus == OsdInitialFocus.TIMELINE && durationMs > 0L) {
-                    timelineFocusRequester
+                val returnRequester = when (lastModalOpened) {
+                    AndroidPlayerModal.SUBTITLES -> subtitlesBtnFocusRequester
+                    AndroidPlayerModal.AUDIO -> audioBtnFocusRequester
+                    AndroidPlayerModal.SOURCES -> sourcesBtnFocusRequester
+                    AndroidPlayerModal.EPISODES -> episodesBtnFocusRequester
+                    AndroidPlayerModal.NONE -> null
+                }
+                if (returnRequester != null) {
+                    lastModalOpened = AndroidPlayerModal.NONE
+                    val restored = runCatching { returnRequester.requestFocus() }.isSuccess
+                    if (!restored) {
+                        runCatching { playPauseFocusRequester.requestFocus() }
+                    }
                 } else {
-                    playPauseFocusRequester
+                    val targetRequester = if (osdInitialFocus == OsdInitialFocus.TIMELINE && durationMs > 0L) {
+                        timelineFocusRequester
+                    } else {
+                        playPauseFocusRequester
+                    }
+                    val granted = runCatching { targetRequester.requestFocus() }.isSuccess
+                    if (!granted && targetRequester != playPauseFocusRequester) {
+                        runCatching { playPauseFocusRequester.requestFocus() }
+                    }
                 }
-                val granted = runCatching { targetRequester.requestFocus() }.isSuccess
-                if (!granted && targetRequester != playPauseFocusRequester) {
-                    runCatching { playPauseFocusRequester.requestFocus() }
-                }
-            } else if (!osdVisible) {
+            } else if (!osdVisible && activeModal == AndroidPlayerModal.NONE) {
                 osdInitialFocus = OsdInitialFocus.PLAY_PAUSE
                 runCatching { rootFocusRequester.requestFocus() }
             } else {
@@ -1077,11 +1138,19 @@ actual fun FreeFlixPlayerScreen(
         }
     }
 
+    fun dismissModal() {
+        lastModalDismissedAtMs = System.currentTimeMillis()
+        activeModal = AndroidPlayerModal.NONE
+        lastInteractionMs = System.currentTimeMillis()
+    }
+
     BackHandler {
+        if (System.currentTimeMillis() - lastModalDismissedAtMs < 250L) {
+            return@BackHandler
+        }
         when {
             activeModal != AndroidPlayerModal.NONE -> {
-                activeModal = AndroidPlayerModal.NONE
-                lastInteractionMs = System.currentTimeMillis()
+                dismissModal()
             }
             isTouchLocked -> {
                 showUnlockControl = true
@@ -1132,17 +1201,132 @@ actual fun FreeFlixPlayerScreen(
                 playerWidthPx = it.width
                 playerHeightPx = it.height
             }
+            .onPreviewKeyEvent { keyEvent ->
+                val nativeCode = keyEvent.nativeKeyEvent.keyCode
+
+                if (activeModal != AndroidPlayerModal.NONE) {
+                    val isBackKey = nativeCode == AndroidKeyEvent.KEYCODE_BACK ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_ESCAPE ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_BUTTON_B
+                    if (isBackKey) {
+                        when (keyEvent.type) {
+                            KeyEventType.KeyDown -> {
+                                swallowNextBackKeyUp = true
+                                dismissModal()
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEventType.KeyUp -> {
+                                if (swallowNextBackKeyUp) {
+                                    swallowNextBackKeyUp = false
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    return@onPreviewKeyEvent false
+                }
+
+                when (nativeCode) {
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            pokeOsd()
+                            swallowNextCenterKeyUp = true
+                        } else if (keyEvent.type == KeyEventType.KeyUp && swallowNextCenterKeyUp) {
+                            swallowNextCenterKeyUp = false
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                            exoPlayer.play()
+                            pokeOsd()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                            exoPlayer.pause()
+                            pokeOsd()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER,
+                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+                    AndroidKeyEvent.KEYCODE_SPACE -> {
+                        if (keyEvent.type == KeyEventType.KeyUp && swallowNextCenterKeyUp) {
+                            swallowNextCenterKeyUp = false
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+
+                if (!osdVisible) {
+                    val hasFocusedPrompt = activeSkipSegment != null ||
+                        countdownSeconds != null ||
+                        showPreviewPrompt
+                    when (nativeCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                        AndroidKeyEvent.KEYCODE_ENTER,
+                        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+                        AndroidKeyEvent.KEYCODE_SPACE -> {
+                            if (hasFocusedPrompt) return@onPreviewKeyEvent false
+                            osdInitialFocus = OsdInitialFocus.PLAY_PAUSE
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            pokeOsd()
+                            swallowNextCenterKeyUp = true
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (hasFocusedPrompt) return@onPreviewKeyEvent false
+                            osdInitialFocus = OsdInitialFocus.TIMELINE
+                            seekToPosition((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            osdInitialFocus = OsdInitialFocus.TIMELINE
+                            seekToPosition((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (hasFocusedPrompt) return@onPreviewKeyEvent false
+                            osdInitialFocus = OsdInitialFocus.TIMELINE
+                            seekToPosition(exoPlayer.currentPosition + 10_000L)
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            osdInitialFocus = OsdInitialFocus.TIMELINE
+                            seekToPosition(exoPlayer.currentPosition + 10_000L)
+                            return@onPreviewKeyEvent true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_UP,
+                        AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                            osdInitialFocus = OsdInitialFocus.PLAY_PAUSE
+                            pokeOsd()
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                } else {
+                    lastInteractionMs = System.currentTimeMillis()
+                }
+                false
+            }
             .focusRequester(rootFocusRequester)
             .focusable()
             .let { base ->
                 if (!isCompact) {
-                    base.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        if (activeModal == AndroidPlayerModal.NONE) {
-                            if (osdVisible && isPlaying) osdVisible = false else pokeOsd()
-                        }
+                    base.pointerInput(activeModal, osdVisible, isPlaying) {
+                        detectTapGestures(
+                            onTap = {
+                                if (activeModal == AndroidPlayerModal.NONE) {
+                                    if (osdVisible && isPlaying) osdVisible = false else pokeOsd()
+                                }
+                            }
+                        )
                     }
                 } else if (!isInPip && activeModal == AndroidPlayerModal.NONE) {
                     base
@@ -1243,49 +1427,14 @@ actual fun FreeFlixPlayerScreen(
                         }
                 } else base
             }
-            .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val nativeCode = keyEvent.nativeKeyEvent.keyCode
-
-                if (!osdVisible && activeModal == AndroidPlayerModal.NONE) {
-                    when (nativeCode) {
-                        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-                        AndroidKeyEvent.KEYCODE_ENTER,
-                        AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                            osdInitialFocus = OsdInitialFocus.PLAY_PAUSE
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            pokeOsd()
-                            return@onPreviewKeyEvent true
-                        }
-                        AndroidKeyEvent.KEYCODE_DPAD_LEFT,
-                        AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
-                            osdInitialFocus = OsdInitialFocus.TIMELINE
-                            seekToPosition((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                            return@onPreviewKeyEvent true
-                        }
-                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
-                        AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                            osdInitialFocus = OsdInitialFocus.TIMELINE
-                            seekToPosition(exoPlayer.currentPosition + 10_000L)
-                            return@onPreviewKeyEvent true
-                        }
-                        AndroidKeyEvent.KEYCODE_DPAD_UP,
-                        AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                            osdInitialFocus = OsdInitialFocus.PLAY_PAUSE
-                            pokeOsd()
-                            return@onPreviewKeyEvent true
-                        }
-                    }
-                } else {
-                    lastInteractionMs = System.currentTimeMillis()
-                }
-                false
-            }
     ) {
         val currentSubtitleStyle = settings.subtitleStyle
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     player = exoPlayer
                     useController = false
                     keepScreenOn = true
@@ -1434,7 +1583,7 @@ actual fun FreeFlixPlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = osdVisible && !isInPip && !isTouchLocked,
+            visible = osdVisible && !isInPip && !isTouchLocked && activeModal == AndroidPlayerModal.NONE,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
@@ -1462,6 +1611,10 @@ actual fun FreeFlixPlayerScreen(
                 directors = target.directors,
                 playPauseFocusRequester = playPauseFocusRequester,
                 timelineFocusRequester = timelineFocusRequester,
+                subtitlesBtnFocusRequester = subtitlesBtnFocusRequester,
+                audioBtnFocusRequester = audioBtnFocusRequester,
+                sourcesBtnFocusRequester = sourcesBtnFocusRequester,
+                episodesBtnFocusRequester = episodesBtnFocusRequester,
                 onBack = {
                     onSyncProgress(target, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
                     onClose()
@@ -1491,18 +1644,22 @@ actual fun FreeFlixPlayerScreen(
                 },
                 onOpenSubtitles = {
                     pokeOsd()
+                    lastModalOpened = AndroidPlayerModal.SUBTITLES
                     activeModal = AndroidPlayerModal.SUBTITLES
                 },
                 onOpenAudio = {
                     pokeOsd()
+                    lastModalOpened = AndroidPlayerModal.AUDIO
                     activeModal = AndroidPlayerModal.AUDIO
                 },
                 onOpenSources = {
                     pokeOsd()
+                    lastModalOpened = AndroidPlayerModal.SOURCES
                     activeModal = AndroidPlayerModal.SOURCES
                 },
                 onOpenEpisodes = {
                     pokeOsd()
+                    lastModalOpened = AndroidPlayerModal.EPISODES
                     activeModal = AndroidPlayerModal.EPISODES
                 },
                 onPreviousEpisode = {
@@ -1519,7 +1676,10 @@ actual fun FreeFlixPlayerScreen(
         playerError?.let { err ->
             PlayerErrorPanel(
                 message = err,
-                onChangeSource = { activeModal = AndroidPlayerModal.SOURCES },
+                onChangeSource = {
+                    lastModalOpened = AndroidPlayerModal.SOURCES
+                    activeModal = AndroidPlayerModal.SOURCES
+                },
                 onBack = onClose
             )
         }
@@ -1529,12 +1689,24 @@ actual fun FreeFlixPlayerScreen(
                 SourcePickerOverlay(
                     options = options,
                     isCompact = isCompact,
+                    useSideDrawer = true,
                     onSelect = { idx ->
-                        activeModal = AndroidPlayerModal.NONE
+                        dismissModal()
+                        options.getOrNull(idx)?.let { chosen ->
+                            onUpdateSeriesTrackPref(target.itemId) { pref ->
+                                StreamSelector.applyChosenStreamPreference(
+                                    pref,
+                                    target.type,
+                                    chosen,
+                                    settings.preferredLanguage
+                                )
+                            }
+                        }
+                        pendingSeekPosMs = maxOf(exoPlayer.currentPosition, pendingSeekPosMs)
                         fallbackAttempts = 0
                         activeStreamIndex = idx
                     },
-                    onDismiss = { activeModal = AndroidPlayerModal.NONE }
+                    onDismiss = ::dismissModal
                 )
             }
 
@@ -1558,10 +1730,8 @@ actual fun FreeFlixPlayerScreen(
                             trackSelector.parameters = trackSelector.buildUponParameters()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .build()
-                            if (target.type == "series") {
-                                onUpdateSeriesTrackPref(target.itemId) {
-                                    it.copy(subtitlesDisabled = true, subtitleLanguage = null)
-                                }
+                            onUpdateSeriesTrackPref(target.itemId) {
+                                it.copy(subtitlesDisabled = true, subtitleLanguage = null)
                             }
                         } else {
                             val choice = textTracks[index - 1]
@@ -1573,30 +1743,26 @@ actual fun FreeFlixPlayerScreen(
                                     .addOverride(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
                                     .build()
                             }
-                            if (target.type == "series") {
-                                onUpdateSeriesTrackPref(target.itemId) {
-                                    it.copy(subtitlesDisabled = false, subtitleLanguage = choice.languageCode)
-                                }
+                            onUpdateSeriesTrackPref(target.itemId) {
+                                it.copy(subtitlesDisabled = false, subtitleLanguage = choice.languageCode)
                             }
                         }
-                        activeModal = AndroidPlayerModal.NONE
+                        dismissModal()
                         pokeOsd()
                     },
                     onAdjustOffsetMs = { nextMs ->
                         val clamped = nextMs.coerceIn(-30_000L, 30_000L)
                         subtitleOffsetMs = clamped
                         subtitleOffsetMsRef.set(clamped)
-                        if (target.type == "series") {
-                            onUpdateSeriesTrackPref(target.itemId) {
-                                it.copy(subtitleOffsetMs = clamped)
-                            }
+                        onUpdateSeriesTrackPref(target.itemId) {
+                            it.copy(subtitleOffsetMs = clamped)
                         }
                     },
                     onUpdateStyle = onUpdateSubtitleStyle,
                     onReplayVideo10s = {
                         seekToPosition((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
                     },
-                    onDismiss = { activeModal = AndroidPlayerModal.NONE }
+                    onDismiss = ::dismissModal
                 )
             }
 
@@ -1614,16 +1780,24 @@ actual fun FreeFlixPlayerScreen(
                                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                                 .addOverride(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
                                 .build()
-                            if (target.type == "series" && !choice.languageCode.isNullOrBlank()) {
-                                onUpdateSeriesTrackPref(target.itemId) {
-                                    it.copy(audioLanguage = choice.languageCode)
-                                }
+                            val chosenLang = choice.languageCode?.trim()?.takeIf { it.isNotEmpty() }
+                            val isTargetChoice = SubtitleTrackSelector.isLanguageMatch(
+                                chosenLang,
+                                choice.label,
+                                settings.preferredLanguage
+                            )
+                            onUpdateSeriesTrackPref(target.itemId) { pref ->
+                                pref.copy(
+                                    audioLanguage = chosenLang ?: if (isTargetChoice) settings.preferredLanguage.iso639_1 else pref.audioLanguage,
+                                    audioTrackLabel = choice.label,
+                                    preferredStreamAudioMode = if (isTargetChoice) "VF" else "VOSTFR"
+                                )
                             }
                         }
-                        activeModal = AndroidPlayerModal.NONE
+                        dismissModal()
                         pokeOsd()
                     },
-                    onDismiss = { activeModal = AndroidPlayerModal.NONE }
+                    onDismiss = ::dismissModal
                 )
             }
 
@@ -1635,297 +1809,15 @@ actual fun FreeFlixPlayerScreen(
                     isCompact = isCompact,
                     watchedVideoIds = watchedVideoIds,
                     onSelectEpisode = { episode ->
-                        activeModal = AndroidPlayerModal.NONE
+                        dismissModal()
                         onSyncProgress(target, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
                         onPlayEpisode(target, episode, currentBingeGroup)
                     },
-                    onDismiss = { activeModal = AndroidPlayerModal.NONE }
+                    onDismiss = ::dismissModal
                 )
             }
 
             AndroidPlayerModal.NONE -> Unit
-        }
-    }
-}
-
-@kotlin.OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AndroidPlayerOsdOverlay(
-    title: String,
-    subtitle: String?,
-    streamBadge: String?,
-    isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    isCompact: Boolean,
-    nightModeEnabled: Boolean,
-    canEnterPip: Boolean,
-    hasEpisodes: Boolean,
-    hasPreviousEpisode: Boolean,
-    hasNextEpisode: Boolean,
-    showPauseCast: Boolean,
-    castMembers: List<CastMember>,
-    directors: List<String>,
-    playPauseFocusRequester: FocusRequester,
-    timelineFocusRequester: FocusRequester,
-    onBack: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSeekBy: (Long) -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onInteraction: () -> Unit,
-    onScrubbingChanged: (Boolean) -> Unit,
-    onToggleNightMode: () -> Unit,
-    onEnterPip: () -> Unit,
-    onLockTouch: () -> Unit,
-    onOpenSubtitles: () -> Unit,
-    onOpenAudio: () -> Unit,
-    onOpenSources: () -> Unit,
-    onOpenEpisodes: () -> Unit,
-    onPreviousEpisode: () -> Unit,
-    onNextEpisode: () -> Unit
-) {
-    val padH = if (isCompact) 18.dp else 42.dp
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent))
-                )
-                .padding(horizontal = padH, vertical = if (isCompact) 18.dp else 28.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f, fill = false)
-            ) {
-                FreeFlixButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Retour")
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = if (isCompact) 18.sp else 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            color = FreeFlixColors.TextSecondary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            if (!isCompact && !streamBadge.isNullOrBlank()) {
-                BadgePill(text = streamBadge, accent = false)
-            } else if (isCompact) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (canEnterPip) {
-                        FreeFlixButton(
-                            onClick = onEnterPip,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "Picture-in-Picture",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    FreeFlixButton(
-                        onClick = onLockTouch,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Lock,
-                            contentDescription = "Verrouiller l'écran",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = if (showPauseCast) 0.82f else 0.55f),
-                            Color.Black.copy(alpha = 0.94f)
-                        )
-                    )
-                )
-                .padding(horizontal = padH, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            AnimatedVisibility(
-                visible = showPauseCast,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                PauseCastStrip(
-                    castMembers = castMembers,
-                    directors = directors
-                )
-            }
-
-            PlayerTimelineBar(
-                positionMs = positionMs,
-                durationMs = durationMs,
-                isCompact = isCompact,
-                onSeekTo = onSeekTo,
-                focusRequester = timelineFocusRequester,
-                downFocusRequester = playPauseFocusRequester,
-                onInteraction = onInteraction,
-                onScrubbingChanged = onScrubbingChanged,
-                onTogglePlayPause = onTogglePlayPause
-            )
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (hasPreviousEpisode) {
-                        FreeFlixButton(
-                            onClick = onPreviousEpisode,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Précédent", modifier = Modifier.size(18.dp))
-                            if (!isCompact) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Préc.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-
-                    FreeFlixButton(
-                        onClick = { onSeekBy(-10_000L) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Replay10, contentDescription = "-10s")
-                    }
-
-                    FreeFlixButton(
-                        onClick = onTogglePlayPause,
-                        containerColor = FreeFlixColors.NetflixRed,
-                        focusedContainerColor = FreeFlixColors.NetflixRedBright,
-                        contentColor = Color.White,
-                        focusedContentColor = Color.White,
-                        modifier = Modifier
-                            .focusRequester(playPauseFocusRequester)
-                            .focusProperties {
-                                if (durationMs > 0L) up = timelineFocusRequester
-                            }
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Lecture",
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-
-                    FreeFlixButton(
-                        onClick = { onSeekBy(10_000L) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Forward10, contentDescription = "+10s")
-                    }
-
-                    if (hasNextEpisode) {
-                        NextEpisodeButton(onClick = onNextEpisode, compact = true)
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (hasEpisodes) {
-                        FreeFlixButton(
-                            onClick = onOpenEpisodes,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.List, contentDescription = null, modifier = Modifier.size(18.dp))
-                            if (!isCompact) {
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text("Épisodes", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-
-                    FreeFlixButton(
-                        onClick = onOpenSubtitles,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(18.dp))
-                        if (!isCompact) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Sous-titres", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    FreeFlixButton(
-                        onClick = onOpenAudio,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
-                        if (!isCompact) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Audio", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    FreeFlixButton(
-                        onClick = onToggleNightMode,
-                        containerColor = if (nightModeEnabled) FreeFlixColors.VelvetGold.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f),
-                        focusedContainerColor = Color.White,
-                        contentColor = if (nightModeEnabled) FreeFlixColors.VelvetGold else Color.White,
-                        focusedContentColor = Color.Black,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Bedtime, contentDescription = "Mode Nuit", modifier = Modifier.size(18.dp))
-                        if (!isCompact) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Nuit", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    FreeFlixButton(
-                        onClick = onOpenSources,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                        if (!isCompact) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Sources", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -1937,295 +1829,4 @@ private fun guessSubtitleMimeType(sub: SubtitleOption): String {
         lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
         else -> MimeTypes.APPLICATION_SUBRIP
     }
-}
-
-actual val supportsInlineTrailerAutoplay: Boolean = true
-
-actual fun openExternalTrailer(youtubeId: String): Boolean = false
-
-@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-@Composable
-actual fun TrailerBackdropPlayer(
-    youtubeIds: List<String>,
-    active: Boolean,
-    muted: Boolean,
-    dwellMs: Long,
-    onPlayingChanged: (Boolean) -> Unit,
-    onAutoMuted: () -> Unit,
-    modifier: Modifier
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = remember(context) { context.findLifecycleOwner() }
-    val latestOnPlayingChanged = rememberUpdatedState(onPlayingChanged)
-    val latestOnAutoMuted = rememberUpdatedState(onAutoMuted)
-    val latestMuted = rememberUpdatedState(muted)
-
-    var appInForeground by remember(lifecycleOwner) {
-        mutableStateOf(
-            lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) ?: true
-        )
-    }
-    var currentIndex by remember(youtubeIds) { mutableIntStateOf(0) }
-    var dwellElapsed by remember(active, appInForeground, youtubeIds) { mutableStateOf(false) }
-    var isPlaying by remember(active, appInForeground, youtubeIds, currentIndex) { mutableStateOf(false) }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP,
-                Lifecycle.Event.ON_DESTROY -> {
-                    appInForeground = false
-                    isPlaying = false
-                    latestOnPlayingChanged.value(false)
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    appInForeground = true
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner?.lifecycle?.addObserver(observer)
-        onDispose {
-            lifecycleOwner?.lifecycle?.removeObserver(observer)
-            latestOnPlayingChanged.value(false)
-        }
-    }
-
-    LaunchedEffect(active, appInForeground, youtubeIds) {
-        if (active && appInForeground && youtubeIds.isNotEmpty()) {
-            dwellElapsed = false
-            delay(dwellMs)
-            dwellElapsed = true
-        } else {
-            dwellElapsed = false
-            isPlaying = false
-            latestOnPlayingChanged.value(false)
-        }
-    }
-
-    val currentYoutubeId = youtubeIds.getOrNull(currentIndex)
-    val showVideo = active && appInForeground && dwellElapsed && currentYoutubeId != null
-    val videoAlpha by animateFloatAsState(
-        targetValue = if (showVideo && isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 550)
-    )
-
-    Box(modifier = modifier) {
-        val activeYtId = currentYoutubeId
-        if (showVideo && activeYtId != null) {
-            key(activeYtId) {
-                val mainHandler = remember { Handler(Looper.getMainLooper()) }
-                var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-                LaunchedEffect(muted, webViewRef) {
-                    webViewRef?.evaluateJavascript(
-                        "window.setVelvetMuted && window.setVelvetMuted($muted);",
-                        null
-                    )
-                }
-
-                DisposableEffect(webViewRef) {
-                    val wv = webViewRef
-                    onDispose {
-                        latestOnPlayingChanged.value(false)
-                        wv?.let(::destroyTrailerWebView)
-                    }
-                }
-
-                val initialMuteParam = if (latestMuted.value) 1 else 0
-                val initialMuteJs = if (latestMuted.value) "true" else "false"
-                val html = remember(activeYtId) {
-                    """
-                    <!DOCTYPE html>
-                    <html>
-                    <head>
-                      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                      <style>
-                        html, body {
-                          margin: 0; padding: 0; width: 100%; height: 100%;
-                          overflow: hidden; background: transparent;
-                        }
-                        #wrap {
-                          position: fixed; inset: 0; width: 100%; height: 100%;
-                          overflow: hidden; pointer-events: none;
-                        }
-                        #ytplayer {
-                          width: 100%; height: 100%; border: 0;
-                          transform: scale(1.24);
-                          transform-origin: center center;
-                          pointer-events: none;
-                        }
-                      </style>
-                    </head>
-                    <body>
-                      <div id="wrap">
-                        <iframe id="ytplayer"
-                          src="https://www.youtube.com/embed/$activeYtId?autoplay=1&mute=$initialMuteParam&controls=0&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&disablekb=1&fs=0&loop=1&playlist=$activeYtId&enablejsapi=1&origin=https%3A%2F%2Fio.freeflix.tv"
-                          referrerpolicy="strict-origin-when-cross-origin"
-                          allow="autoplay; encrypted-media"
-                          frameborder="0"></iframe>
-                      </div>
-                      <script>
-                        var velvetPlayer = null;
-                        var velvetMuted = $initialMuteJs;
-                        var velvetStartedPlaying = false;
-                        window.setVelvetMuted = function(m) {
-                          velvetMuted = !!m;
-                          try {
-                            if (velvetPlayer) {
-                              if (velvetMuted) velvetPlayer.mute();
-                              else velvetPlayer.unMute();
-                            }
-                          } catch (e) {}
-                        };
-                        window.velvetPause = function() {
-                          try { if (velvetPlayer && velvetPlayer.pauseVideo) velvetPlayer.pauseVideo(); } catch (e) {}
-                        };
-                        window.velvetPlay = function() {
-                          try { if (velvetPlayer && velvetPlayer.playVideo) velvetPlayer.playVideo(); } catch (e) {}
-                        };
-                        window.velvetStop = function() {
-                          try {
-                            if (velvetPlayer) {
-                              if (velvetPlayer.mute) velvetPlayer.mute();
-                              if (velvetPlayer.stopVideo) velvetPlayer.stopVideo();
-                            }
-                          } catch (e) {}
-                          try {
-                            var wrap = document.getElementById('wrap');
-                            if (wrap) wrap.innerHTML = '';
-                          } catch (e) {}
-                        };
-                        function onYouTubeIframeAPIReady() {
-                          velvetPlayer = new YT.Player('ytplayer', {
-                            events: {
-                              onReady: function(ev) {
-                                try {
-                                  if (velvetMuted) ev.target.mute(); else ev.target.unMute();
-                                  ev.target.playVideo();
-                                } catch (e) {}
-                                setTimeout(function() {
-                                  try {
-                                    if (!velvetStartedPlaying && velvetPlayer && velvetPlayer.getPlayerState && velvetPlayer.getPlayerState() !== 1) {
-                                      velvetMuted = true;
-                                      velvetPlayer.mute();
-                                      velvetPlayer.playVideo();
-                                      VelvetTrailerBridge.onAutoMuted();
-                                    }
-                                  } catch (e) {}
-                                }, 2400);
-                              },
-                              onStateChange: function(ev) {
-                                if (ev.data === 1) {
-                                  velvetStartedPlaying = true;
-                                  setTimeout(function() {
-                                    try { VelvetTrailerBridge.onPlaying(); } catch (e) {}
-                                  }, 350);
-                                } else if (ev.data === 0) {
-                                  try {
-                                    ev.target.seekTo(0);
-                                    ev.target.playVideo();
-                                  } catch (e) {}
-                                }
-                              },
-                              onError: function(ev) {
-                                try { VelvetTrailerBridge.onError(ev.data || -1); } catch (e) {}
-                              }
-                            }
-                          });
-                        }
-                        var tag = document.createElement('script');
-                        tag.src = 'https://www.youtube.com/iframe_api';
-                        document.head.appendChild(tag);
-                      </script>
-                    </body>
-                    </html>
-                    """.trimIndent()
-                }
-
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            isFocusable = false
-                            isFocusableInTouchMode = false
-                            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                            setOnTouchListener { _, _ -> true }
-                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                            alpha = 0f
-
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-
-                            webChromeClient = WebChromeClient()
-                            webViewClient = WebViewClient()
-
-                            val bridge = object {
-                                @JavascriptInterface
-                                fun onPlaying() {
-                                    mainHandler.post {
-                                        if (appInForeground) {
-                                            isPlaying = true
-                                            latestOnPlayingChanged.value(true)
-                                        }
-                                    }
-                                }
-
-                                @JavascriptInterface
-                                fun onAutoMuted() {
-                                    mainHandler.post {
-                                        latestOnAutoMuted.value()
-                                    }
-                                }
-
-                                @JavascriptInterface
-                                fun onError(@Suppress("UNUSED_PARAMETER") code: Int) {
-                                    mainHandler.post {
-                                        isPlaying = false
-                                        latestOnPlayingChanged.value(false)
-                                        if (currentIndex + 1 < youtubeIds.size) {
-                                            currentIndex++
-                                        }
-                                    }
-                                }
-                            }
-                            addJavascriptInterface(bridge, "VelvetTrailerBridge")
-                            loadDataWithBaseURL("https://io.freeflix.tv/", html, "text/html", "UTF-8", null)
-                            webViewRef = this
-                        }
-                    },
-                    update = { view ->
-                        view.alpha = videoAlpha
-                    },
-                    onRelease = { view ->
-                        destroyTrailerWebView(view)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-    }
-}
-
-private fun destroyTrailerWebView(wv: WebView) {
-    runCatching {
-        wv.evaluateJavascript("window.velvetStop && window.velvetStop();", null)
-        wv.stopLoading()
-        wv.loadUrl("about:blank")
-        wv.onPause()
-        wv.removeJavascriptInterface("VelvetTrailerBridge")
-        wv.removeAllViews()
-        (wv.parent as? ViewGroup)?.removeView(wv)
-        wv.destroy()
-    }
-}
-
-private tailrec fun Context.findLifecycleOwner(): LifecycleOwner? = when (this) {
-    is LifecycleOwner -> this
-    is ContextWrapper -> baseContext.findLifecycleOwner()
-    else -> null
 }

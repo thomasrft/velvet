@@ -1,15 +1,12 @@
 package io.freeflix.tv.ui.screens
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,14 +16,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,19 +32,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -56,11 +52,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -68,13 +63,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -150,16 +142,178 @@ expect fun rememberCsvFilePicker(
 ): () -> Unit
 
 @Composable
+fun PlayerSideDrawer(
+    title: String,
+    isCompact: Boolean,
+    lightScrim: Boolean = false,
+    tvWidthFraction: Float = 0.38f,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var backPressed by remember { mutableStateOf(false) }
+
+    PlatformBackHandler(enabled = true) { onDismiss() }
+
+    val scrimBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color.Black.copy(alpha = if (lightScrim) 0.08f else 0.35f),
+            Color.Black.copy(alpha = if (lightScrim) 0.28f else 0.76f)
+        )
+    )
+    val drawerShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                val isBackKey = event.key == Key.Back ||
+                    event.key == Key.Escape ||
+                    event.key == Key.ButtonB
+                if (!isBackKey) return@onPreviewKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        backPressed = true
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        if (backPressed) {
+                            backPressed = false
+                            onDismiss()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+            .background(scrimBrush)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onDismiss() })
+            },
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .let { base ->
+                    if (isCompact) {
+                        base.fillMaxWidth(0.92f)
+                    } else {
+                        base
+                            .fillMaxWidth(tvWidthFraction)
+                            .widthIn(min = 320.dp, max = 480.dp)
+                    }
+                }
+                .clip(drawerShape)
+                .background(Color(0xF0140F13).copy(alpha = if (lightScrim) 0.88f else 0.96f))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), drawerShape)
+                .pointerInput(Unit) {
+                    detectTapGestures { /* consume taps inside drawer */ }
+                }
+                .padding(horizontal = if (isCompact) 18.dp else 22.dp, vertical = if (isCompact) 18.dp else 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    color = FreeFlixColors.TextPrimary,
+                    fontSize = if (isCompact) 18.sp else 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!isCompact) {
+                        Text(
+                            text = "Retour",
+                            color = FreeFlixColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    FreeFlixButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Fermer",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SourceOptionRow(
+    option: StreamOption,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FreeFlixFocusableSurface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        containerColor = FreeFlixColors.CardSurface,
+        focusedContainerColor = Color.White,
+        contentColor = FreeFlixColors.TextPrimary,
+        focusedContentColor = Color.Black,
+        focusScale = 1.02f
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = option.displayTitle,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+            val rawDetails = listOfNotNull(
+                option.addonName,
+                option.stream.behaviorHints?.filename
+                    ?: option.stream.title?.lineSequence()?.firstOrNull()
+            ).joinToString(" — ")
+            if (rawDetails.isNotBlank()) {
+                Text(
+                    text = rawDetails,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun SourcePickerOverlay(
     options: List<StreamOption>,
     isCompact: Boolean = false,
+    useSideDrawer: Boolean = false,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     val firstOptionFocusRequester = remember { FocusRequester() }
     val closeFocusRequester = remember { FocusRequester() }
-
-    PlatformBackHandler { onDismiss() }
+    val listState = rememberLazyListState()
+    var backPressed by remember { mutableStateOf(false) }
 
     LaunchedEffect(options.size) {
         withFrameNanos {}
@@ -167,10 +321,61 @@ fun SourcePickerOverlay(
         runCatching { target.requestFocus() }
     }
 
+    if (useSideDrawer) {
+        PlayerSideDrawer(
+            title = "Sources Debrid",
+            isCompact = isCompact,
+            tvWidthFraction = 0.42f,
+            onDismiss = onDismiss
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                itemsIndexed(options) { idx, option ->
+                    SourceOptionRow(
+                        option = option,
+                        onClick = { onSelect(idx) },
+                        modifier = if (idx == 0) Modifier.focusRequester(firstOptionFocusRequester) else Modifier
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    PlatformBackHandler { onDismiss() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.82f)),
+            .onPreviewKeyEvent { event ->
+                val isBackKey = event.key == Key.Back ||
+                    event.key == Key.Escape ||
+                    event.key == Key.ButtonB
+                if (!isBackKey) return@onPreviewKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        backPressed = true
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        if (backPressed) {
+                            backPressed = false
+                            onDismiss()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+            .background(Color.Black.copy(alpha = 0.82f))
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -178,6 +383,7 @@ fun SourcePickerOverlay(
                 .fillMaxWidth(if (isCompact) 0.92f else 0.62f)
                 .clip(RoundedCornerShape(18.dp))
                 .background(FreeFlixColors.Surface)
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(if (isCompact) 20.dp else 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -201,46 +407,16 @@ fun SourcePickerOverlay(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.height(340.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 itemsIndexed(options) { idx, option ->
-                    FreeFlixFocusableSurface(
+                    SourceOptionRow(
+                        option = option,
                         onClick = { onSelect(idx) },
-                        modifier = if (idx == 0) Modifier.focusRequester(firstOptionFocusRequester) else Modifier,
-                        shape = RoundedCornerShape(12.dp),
-                        containerColor = FreeFlixColors.CardSurface,
-                        focusedContainerColor = Color.White,
-                        contentColor = FreeFlixColors.TextPrimary,
-                        focusedContentColor = Color.Black,
-                        focusScale = 1.02f
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = option.displayTitle,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            val rawDetails = listOfNotNull(
-                                option.addonName,
-                                option.stream.behaviorHints?.filename
-                                    ?: option.stream.title?.lineSequence()?.firstOrNull()
-                            ).joinToString(" — ")
-                            if (rawDetails.isNotBlank()) {
-                                Text(
-                                    text = rawDetails,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                        modifier = if (idx == 0) Modifier.focusRequester(firstOptionFocusRequester) else Modifier
+                    )
                 }
             }
         }
@@ -391,141 +567,134 @@ fun EpisodePickerModal(
     val seasonEpisodes = remember(episodes, selectedSeason) {
         episodes.filter { it.season == selectedSeason }.sortedBy { it.episode }
     }
+    val listState = rememberLazyListState()
+    val initialFocusRequester = remember { FocusRequester() }
+    val currentEpisodeIdx = remember(seasonEpisodes, currentVideoId) {
+        seasonEpisodes.indexOfFirst { it.id == currentVideoId }.coerceAtLeast(0)
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.84f)),
-        contentAlignment = Alignment.Center
+    LaunchedEffect(selectedSeason, seasonEpisodes.size) {
+        if (seasonEpisodes.isNotEmpty()) {
+            listState.scrollToItem(currentEpisodeIdx)
+        }
+        withFrameNanos {}
+        runCatching { initialFocusRequester.requestFocus() }
+    }
+
+    PlayerSideDrawer(
+        title = "Épisodes",
+        isCompact = isCompact,
+        tvWidthFraction = 0.44f,
+        onDismiss = onDismiss
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(if (isCompact) 0.92f else 0.68f)
-                .clip(RoundedCornerShape(18.dp))
-                .background(FreeFlixColors.Surface)
-                .padding(if (isCompact) 20.dp else 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Épisodes",
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                FreeFlixButton(onClick = onDismiss) {
-                    Text("Fermer", fontSize = 13.sp)
-                }
-            }
-
-            if (seasons.size > 1) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(seasons, key = { "modal_s_$it" }) { seasonNum ->
-                        val active = seasonNum == selectedSeason
-                        FreeFlixFocusableSurface(
-                            onClick = { selectedSeason = seasonNum },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = if (active) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
-                            focusedContainerColor = Color.White,
-                            contentColor = Color.White,
-                            focusedContentColor = Color.Black
-                        ) {
-                            Text(
-                                text = "Saison $seasonNum",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                            )
-                        }
+        if (seasons.size > 1) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(seasons, key = { "modal_s_$it" }) { seasonNum ->
+                    val active = seasonNum == selectedSeason
+                    FreeFlixFocusableSurface(
+                        onClick = { selectedSeason = seasonNum },
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = if (active) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
+                        focusedContainerColor = Color.White,
+                        contentColor = Color.White,
+                        focusedContentColor = Color.Black
+                    ) {
+                        Text(
+                            text = "Saison $seasonNum",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
                     }
                 }
             }
+        }
 
-            LazyColumn(
-                modifier = Modifier.height(340.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(seasonEpisodes, key = { it.id }) { ep ->
-                    val isCurrent = ep.id == currentVideoId
-                    val isWatched = ep.id in watchedVideoIds
-                    val isReleased = remember(ep.released) { WatchedStateHelper.isReleased(ep) }
-                    val releaseDateLabel = remember(ep.released) { WatchedStateHelper.formatReleaseDateShort(ep.released) }
-                    FreeFlixFocusableSurface(
-                        onClick = { if (isReleased) onSelectEpisode(ep) },
-                        shape = RoundedCornerShape(12.dp),
-                        containerColor = if (isCurrent) Color(0xFF341419) else FreeFlixColors.CardSurface,
-                        focusedContainerColor = Color.White,
-                        contentColor = Color.White,
-                        focusedContentColor = Color.Black,
-                        focusScale = 1.02f,
-                        modifier = Modifier.alpha(if (isReleased) 1f else 0.52f)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(seasonEpisodes, key = { _, ep -> ep.id }) { idx, ep ->
+                val isCurrent = ep.id == currentVideoId
+                val isWatched = ep.id in watchedVideoIds
+                val isReleased = remember(ep.released) { WatchedStateHelper.isReleased(ep) }
+                val releaseDateLabel = remember(ep.released) { WatchedStateHelper.formatReleaseDateShort(ep.released) }
+                FreeFlixFocusableSurface(
+                    onClick = { if (isReleased) onSelectEpisode(ep) },
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = if (isCurrent) Color(0xFF341419) else FreeFlixColors.CardSurface,
+                    focusedContainerColor = Color.White,
+                    contentColor = Color.White,
+                    focusedContentColor = Color.Black,
+                    focusScale = 1.02f,
+                    modifier = Modifier
+                        .alpha(if (isReleased) 1f else 0.52f)
+                        .let { if (idx == currentEpisodeIdx) it.focusRequester(initialFocusRequester) else it }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
+                            Text(
+                                text = "S${ep.season}·E${ep.episode}  ${ep.displayTitle}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            ep.overview?.takeIf { it.isNotBlank() }?.let { ov ->
                                 Text(
-                                    text = "S${ep.season}·E${ep.episode}  ${ep.displayTitle}",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
+                                    text = ov,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                ep.overview?.takeIf { it.isNotBlank() }?.let { ov ->
-                                    Text(
-                                        text = ov,
-                                        fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (!isReleased) {
-                                    BadgePill(
-                                        text = if (releaseDateLabel != null) "À venir · $releaseDateLabel" else "À venir",
-                                        accent = false
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!isReleased) {
+                                BadgePill(
+                                    text = if (releaseDateLabel != null) "À venir · $releaseDateLabel" else "À venir",
+                                    accent = false
+                                )
+                            } else if (isCurrent) {
+                                BadgePill(text = "EN COURS", accent = true)
+                            } else if (isWatched) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(FreeFlixColors.SuccessGreen.copy(alpha = 0.22f))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Vu",
+                                        tint = FreeFlixColors.SuccessGreen,
+                                        modifier = Modifier.size(12.dp)
                                     )
-                                } else if (isCurrent) {
-                                    BadgePill(text = "EN COURS", accent = true)
-                                } else if (isWatched) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(FreeFlixColors.SuccessGreen.copy(alpha = 0.22f))
-                                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "Vu",
-                                            tint = FreeFlixColors.SuccessGreen,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = "Vu",
-                                            color = FreeFlixColors.SuccessGreen,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    Text(
+                                        text = "Vu",
+                                        color = FreeFlixColors.SuccessGreen,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -564,251 +733,232 @@ fun SubtitleSettingsOverlay(
 ) {
     var activeTab by remember { mutableStateOf(SubtitleOverlayTab.TRACKS) }
     val firstTabFocusRequester = remember { FocusRequester() }
+    val activeTrackFocusRequester = remember { FocusRequester() }
+    val tracksListState = rememberLazyListState()
+    val allEntries = remember(tracks) {
+        listOf(SubtitleTrackItem(label = "Désactivés")) + tracks
+    }
+    val clampedSelectedIndex = selectedIndex.coerceIn(0, (allEntries.size - 1).coerceAtLeast(0))
 
     LaunchedEffect(Unit) {
-        runCatching { firstTabFocusRequester.requestFocus() }
+        if (allEntries.isNotEmpty()) {
+            tracksListState.scrollToItem(clampedSelectedIndex)
+        }
+        withFrameNanos {}
+        val focusedTrack = runCatching { activeTrackFocusRequester.requestFocus() }.isSuccess
+        if (!focusedTrack) {
+            runCatching { firstTabFocusRequester.requestFocus() }
+        }
     }
 
-    val scrimAlpha = when (activeTab) {
-        SubtitleOverlayTab.TRACKS -> 0.80f
-        SubtitleOverlayTab.DELAY -> 0.22f
-        SubtitleOverlayTab.STYLE -> 0.30f
-    }
-    val boxAlignment = if (activeTab == SubtitleOverlayTab.TRACKS) {
-        Alignment.Center
-    } else {
-        Alignment.TopCenter
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
-            .padding(
-                horizontal = if (isCompact) 14.dp else 28.dp,
-                vertical = if (activeTab == SubtitleOverlayTab.TRACKS) 16.dp else 20.dp
-            ),
-        contentAlignment = boxAlignment
+    PlayerSideDrawer(
+        title = "Sous-titres",
+        isCompact = isCompact,
+        lightScrim = activeTab != SubtitleOverlayTab.TRACKS,
+        tvWidthFraction = 0.40f,
+        onDismiss = onDismiss
     ) {
-        val cardWidthFraction = when {
-            isCompact -> 0.96f
-            activeTab == SubtitleOverlayTab.TRACKS -> 0.56f
-            activeTab == SubtitleOverlayTab.DELAY -> 0.62f
-            else -> 0.72f
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SubtitleOverlayTab.entries.forEachIndexed { idx, tab ->
+                if (tab == SubtitleOverlayTab.DELAY && !supportsLiveDelay) return@forEachIndexed
+                val isSelected = tab == activeTab
+                FreeFlixFocusableSurface(
+                    onClick = { activeTab = tab },
+                    modifier = if (idx == 0) Modifier.focusRequester(firstTabFocusRequester) else Modifier,
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = if (isSelected) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
+                    focusedContainerColor = Color.White,
+                    contentColor = Color.White,
+                    focusedContentColor = Color.Black,
+                    focusScale = 1.03f
+                ) {
+                    Text(
+                        text = tab.label,
+                        fontSize = if (isCompact) 13.sp else 14.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(cardWidthFraction)
-                .clip(RoundedCornerShape(18.dp))
-                .background(FreeFlixColors.Surface.copy(alpha = if (activeTab == SubtitleOverlayTab.TRACKS) 1f else 0.94f))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
-                .padding(if (isCompact) 16.dp else 22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Header: title + tabs + close
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        when (activeTab) {
+            SubtitleOverlayTab.TRACKS -> {
+                LazyColumn(
+                    state = tracksListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SubtitleOverlayTab.entries.forEachIndexed { idx, tab ->
-                        if (tab == SubtitleOverlayTab.DELAY && !supportsLiveDelay) return@forEachIndexed
-                        val isSelected = tab == activeTab
+                    itemsIndexed(allEntries) { idx, item ->
+                        val selected = idx == selectedIndex
                         FreeFlixFocusableSurface(
-                            onClick = { activeTab = tab },
-                            modifier = if (idx == 0) Modifier.focusRequester(firstTabFocusRequester) else Modifier,
-                            shape = RoundedCornerShape(20.dp),
-                            containerColor = if (isSelected) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
+                            onClick = { onSelectTrack(idx) },
+                            modifier = if (idx == clampedSelectedIndex) Modifier.focusRequester(activeTrackFocusRequester) else Modifier,
+                            shape = RoundedCornerShape(10.dp),
+                            containerColor = if (selected) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
                             focusedContainerColor = Color.White,
                             contentColor = Color.White,
                             focusedContentColor = Color.Black,
-                            focusScale = 1.03f
+                            focusScale = 1.02f
                         ) {
-                            Text(
-                                text = tab.label,
-                                fontSize = if (isCompact) 13.sp else 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (selected) "✓  ${item.label}" else item.label,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp)
+                                )
+                                item.badge?.let { badgeText ->
+                                    val badgeBg = when {
+                                        selected -> Color.White.copy(alpha = 0.24f)
+                                        item.isEmbedded -> FreeFlixColors.SuccessGreen.copy(alpha = 0.24f)
+                                        else -> Color.White.copy(alpha = 0.14f)
+                                    }
+                                    val badgeFg = when {
+                                        selected -> Color.White
+                                        item.isEmbedded -> FreeFlixColors.SuccessGreen
+                                        else -> FreeFlixColors.TextSecondary
+                                    }
+                                    Text(
+                                        text = badgeText,
+                                        color = badgeFg,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.7.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(badgeBg)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-
-                FreeFlixButton(
-                    onClick = onDismiss,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text("Fermer", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
-            when (activeTab) {
-                SubtitleOverlayTab.TRACKS -> {
-                    val allEntries = listOf(SubtitleTrackItem(label = "Désactivés")) + tracks
-                    LazyColumn(
-                        modifier = Modifier.height(if (isCompact) 260.dp else 310.dp),
+            SubtitleOverlayTab.DELAY -> {
+                val statusHint = when {
+                    offsetMs > 0L -> "Sous-titres retardés (apparaissent plus tard)"
+                    offsetMs < 0L -> "Sous-titres avancés (apparaissent plus tôt)"
+                    else -> "Synchronisé avec la piste vidéo"
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FreeFlixColors.CardSurface)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Décalage actuel",
+                                color = FreeFlixColors.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = statusHint,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Text(
+                            text = SubtitleTrackSelector.formatDelayLabel(offsetMs),
+                            color = if (offsetMs == 0L) FreeFlixColors.SuccessGreen else FreeFlixColors.VelvetGold,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    @kotlin.OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(allEntries) { idx, item ->
-                            val selected = idx == selectedIndex
-                            FreeFlixFocusableSurface(
-                                onClick = { onSelectTrack(idx) },
-                                shape = RoundedCornerShape(10.dp),
-                                containerColor = if (selected) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
+                        listOf(
+                            -1_000L to "-1,0 s",
+                            -250L to "-0,25 s",
+                            0L to "0 s",
+                            250L to "+0,25 s",
+                            1_000L to "+1,0 s"
+                        ).forEach { (delta, label) ->
+                            val isReset = delta == 0L
+                            FreeFlixButton(
+                                onClick = {
+                                    val next = if (isReset) 0L else (offsetMs + delta).coerceIn(-30_000L, 30_000L)
+                                    onAdjustOffsetMs(next)
+                                },
+                                containerColor = if (isReset && offsetMs == 0L) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
                                 focusedContainerColor = Color.White,
                                 contentColor = Color.White,
                                 focusedContentColor = Color.Black,
-                                focusScale = 1.02f
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (selected) "✓  ${item.label}" else item.label,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 10.dp)
-                                    )
-                                    item.badge?.let { badgeText ->
-                                        val badgeBg = when {
-                                            selected -> Color.White.copy(alpha = 0.24f)
-                                            item.isEmbedded -> FreeFlixColors.SuccessGreen.copy(alpha = 0.24f)
-                                            else -> Color.White.copy(alpha = 0.14f)
-                                        }
-                                        val badgeFg = when {
-                                            selected -> Color.White
-                                            item.isEmbedded -> FreeFlixColors.SuccessGreen
-                                            else -> FreeFlixColors.TextSecondary
-                                        }
-                                        Text(
-                                            text = badgeText,
-                                            color = badgeFg,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.7.sp,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(badgeBg)
-                                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
+                                Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (onReplayVideo10s != null) {
+                            FreeFlixButton(
+                                onClick = onReplayVideo10s,
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                focusedContainerColor = Color.White,
+                                contentColor = Color.White,
+                                focusedContentColor = Color.Black,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text("↺ -10 s vidéo", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
+            }
 
-                SubtitleOverlayTab.DELAY -> {
-                    val statusHint = when {
-                        offsetMs > 0L -> "Sous-titres retardés (apparaissent plus tard)"
-                        offsetMs < 0L -> "Sous-titres avancés (apparaissent plus tôt)"
-                        else -> "Synchronisé avec la piste vidéo"
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(FreeFlixColors.CardSurface)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Décalage actuel",
-                                    color = FreeFlixColors.TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                                Text(
-                                    text = statusHint,
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            Text(
-                                text = SubtitleTrackSelector.formatDelayLabel(offsetMs),
-                                color = if (offsetMs == 0L) FreeFlixColors.SuccessGreen else FreeFlixColors.VelvetGold,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-
-                        @kotlin.OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                -1_000L to "-1,0 s",
-                                -250L to "-0,25 s",
-                                0L to "0 s",
-                                250L to "+0,25 s",
-                                1_000L to "+1,0 s"
-                            ).forEach { (delta, label) ->
-                                val isReset = delta == 0L
-                                FreeFlixButton(
-                                    onClick = {
-                                        val next = if (isReset) 0L else (offsetMs + delta).coerceIn(-30_000L, 30_000L)
-                                        onAdjustOffsetMs(next)
-                                    },
-                                    containerColor = if (isReset && offsetMs == 0L) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
-                                    focusedContainerColor = Color.White,
-                                    contentColor = Color.White,
-                                    focusedContentColor = Color.Black,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                                ) {
-                                    Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-
-                            if (onReplayVideo10s != null) {
-                                FreeFlixButton(
-                                    onClick = onReplayVideo10s,
-                                    containerColor = Color.White.copy(alpha = 0.14f),
-                                    focusedContainerColor = Color.White,
-                                    contentColor = Color.White,
-                                    focusedContentColor = Color.Black,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                                ) {
-                                    Text("↺ -10 s vidéo", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                SubtitleOverlayTab.STYLE -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .let { base ->
-                                if (isCompact) base.height(280.dp).verticalScroll(rememberScrollState()) else base
-                            },
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        SubtitleStylePreviewStrip(style = styleConfig)
-                        SubtitleStyleControls(
-                            style = styleConfig,
-                            onUpdateStyle = onUpdateStyle,
-                            isCompact = isCompact
-                        )
-                    }
+            SubtitleOverlayTab.STYLE -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SubtitleStylePreviewStrip(style = styleConfig)
+                    SubtitleStyleControls(
+                        style = styleConfig,
+                        onUpdateStyle = onUpdateStyle,
+                        isCompact = isCompact
+                    )
                 }
             }
         }
@@ -961,60 +1111,51 @@ fun TrackModal(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.8f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(if (isCompact) 0.9f else 0.48f)
-                .clip(RoundedCornerShape(18.dp))
-                .background(FreeFlixColors.Surface)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                FreeFlixButton(onClick = onDismiss) {
-                    Text("Fermer", fontSize = 13.sp)
-                }
-            }
+    val listState = rememberLazyListState()
+    val initialFocusRequester = remember { FocusRequester() }
+    val clampedSelected = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
 
-            LazyColumn(
-                modifier = Modifier.height(300.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(items) { idx, label ->
-                    val selected = idx == selectedIndex
-                    FreeFlixFocusableSurface(
-                        onClick = { onSelect(idx) },
-                        shape = RoundedCornerShape(10.dp),
-                        containerColor = if (selected) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
-                        focusedContainerColor = Color.White,
-                        contentColor = Color.White,
-                        focusedContentColor = Color.Black,
-                        focusScale = 1.02f
-                    ) {
-                        Text(
-                            text = if (selected) "✓  $label" else label,
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                        )
-                    }
+    LaunchedEffect(items.size) {
+        if (items.isNotEmpty()) {
+            listState.scrollToItem(clampedSelected)
+        }
+        withFrameNanos {}
+        runCatching { initialFocusRequester.requestFocus() }
+    }
+
+    PlayerSideDrawer(
+        title = title,
+        isCompact = isCompact,
+        tvWidthFraction = 0.36f,
+        onDismiss = onDismiss
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(items) { idx, label ->
+                val selected = idx == selectedIndex
+                FreeFlixFocusableSurface(
+                    onClick = { onSelect(idx) },
+                    modifier = if (idx == clampedSelected) Modifier.focusRequester(initialFocusRequester) else Modifier,
+                    shape = RoundedCornerShape(10.dp),
+                    containerColor = if (selected) FreeFlixColors.NetflixRed else FreeFlixColors.CardSurface,
+                    focusedContainerColor = Color.White,
+                    contentColor = Color.White,
+                    focusedContentColor = Color.Black,
+                    focusScale = 1.02f
+                ) {
+                    Text(
+                        text = if (selected) "✓  $label" else label,
+                        fontSize = 15.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
                 }
             }
         }
@@ -1209,453 +1350,5 @@ fun formatIsoLang(code: String): String {
         "ita", "it" -> "Italien"
         "kor", "ko" -> "Coréen"
         else -> code.uppercase(Locale.ROOT)
-    }
-}
-
-fun formatTime(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val hours = totalSec / 3600L
-    val minutes = (totalSec % 3600L) / 60L
-    val seconds = totalSec % 60L
-    return if (hours > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format(Locale.US, "%02d:%02d", minutes, seconds)
-    }
-}
-
-fun computeScrubStepMs(consecutiveSteps: Int, durationMs: Long): Long {
-    if (durationMs <= 0L) return 10_000L
-    val baseStep = when {
-        consecutiveSteps <= 2 -> 10_000L
-        consecutiveSteps <= 6 -> 30_000L
-        consecutiveSteps <= 12 -> 60_000L
-        consecutiveSteps <= 20 -> 120_000L
-        else -> 300_000L
-    }
-    val maxStep = (durationMs / 25L).coerceIn(10_000L, 300_000L)
-    return baseStep.coerceAtMost(maxStep)
-}
-
-fun computeNextScrubPositionMs(
-    currentMs: Long,
-    durationMs: Long,
-    direction: Int,
-    consecutiveSteps: Int
-): Long {
-    if (durationMs <= 0L) return 0L
-    val step = computeScrubStepMs(consecutiveSteps, durationMs)
-    return (currentMs + direction.coerceIn(-1, 1) * step).coerceIn(0L, durationMs)
-}
-
-fun nextScrubStreak(
-    previousDirection: Int,
-    newDirection: Int,
-    previousStreak: Int,
-    elapsedSinceLastEventMs: Long,
-    resetWindowMs: Long = 500L
-): Int {
-    return if (previousDirection == newDirection && elapsedSinceLastEventMs in 0L..resetWindowMs) {
-        previousStreak + 1
-    } else {
-        1
-    }
-}
-
-fun formatSignedDelta(deltaMs: Long): String {
-    if (abs(deltaMs) < 1_000L) return ""
-    val prefix = if (deltaMs > 0L) "+" else "-"
-    return prefix + formatTime(abs(deltaMs))
-}
-
-@Composable
-fun PlayerTimelineBar(
-    positionMs: Long,
-    durationMs: Long,
-    isCompact: Boolean,
-    onSeekTo: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-    focusRequester: FocusRequester? = null,
-    downFocusRequester: FocusRequester? = null,
-    onInteraction: () -> Unit = {},
-    onScrubbingChanged: (Boolean) -> Unit = {},
-    onTogglePlayPause: (() -> Unit)? = null
-) {
-    val canScrub = durationMs > 0L
-    var isFocused by remember { mutableStateOf(false) }
-    var scrubPreviewMs by remember { mutableStateOf<Long?>(null) }
-    var scrubAnchorMs by remember { mutableStateOf<Long?>(null) }
-    var scrubVersion by remember { mutableIntStateOf(0) }
-    var lastScrubDirection by remember { mutableIntStateOf(0) }
-    var scrubStreak by remember { mutableIntStateOf(0) }
-    var lastScrubEventAtMs by remember { mutableLongStateOf(0L) }
-    var isPointerDragging by remember { mutableStateOf(false) }
-
-    var trackWidthPx by remember { mutableIntStateOf(0) }
-    var pillWidthPx by remember { mutableIntStateOf(0) }
-
-    val latestPositionMs = rememberUpdatedState(positionMs)
-    val latestDurationMs = rememberUpdatedState(durationMs)
-    val latestOnSeekTo = rememberUpdatedState(onSeekTo)
-    val latestOnInteraction = rememberUpdatedState(onInteraction)
-    val latestOnScrubbingChanged = rememberUpdatedState(onScrubbingChanged)
-
-    val isScrubbing = scrubPreviewMs != null
-
-    fun resetScrubTracking() {
-        scrubPreviewMs = null
-        scrubAnchorMs = null
-        lastScrubDirection = 0
-        scrubStreak = 0
-        lastScrubEventAtMs = 0L
-    }
-
-    fun commitScrub() {
-        val target = scrubPreviewMs
-        resetScrubTracking()
-        if (target != null && latestDurationMs.value > 0L) {
-            latestOnSeekTo.value(target.coerceIn(0L, latestDurationMs.value))
-            latestOnInteraction.value()
-        }
-    }
-
-    fun cancelScrub() {
-        resetScrubTracking()
-        latestOnInteraction.value()
-    }
-
-    fun stepScrub(direction: Int) {
-        val dur = latestDurationMs.value
-        if (dur <= 0L) return
-        val now = System.currentTimeMillis()
-        val elapsed = if (lastScrubEventAtMs > 0L) now - lastScrubEventAtMs else Long.MAX_VALUE
-        val streak = nextScrubStreak(
-            previousDirection = lastScrubDirection,
-            newDirection = direction,
-            previousStreak = scrubStreak,
-            elapsedSinceLastEventMs = elapsed
-        )
-        val anchor = scrubAnchorMs ?: latestPositionMs.value.coerceIn(0L, dur)
-        val basePos = scrubPreviewMs ?: anchor
-        val nextPos = computeNextScrubPositionMs(
-            currentMs = basePos,
-            durationMs = dur,
-            direction = direction,
-            consecutiveSteps = streak
-        )
-        scrubAnchorMs = anchor
-        scrubPreviewMs = nextPos
-        lastScrubDirection = direction
-        scrubStreak = streak
-        lastScrubEventAtMs = now
-        scrubVersion++
-        latestOnInteraction.value()
-    }
-
-    LaunchedEffect(isScrubbing) {
-        latestOnScrubbingChanged.value(isScrubbing)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            latestOnScrubbingChanged.value(false)
-        }
-    }
-
-    LaunchedEffect(canScrub) {
-        if (!canScrub) {
-            resetScrubTracking()
-            isPointerDragging = false
-        }
-    }
-
-    LaunchedEffect(scrubVersion, isPointerDragging) {
-        if (scrubPreviewMs != null && !isPointerDragging) {
-            delay(500L)
-            commitScrub()
-        }
-    }
-
-    PlatformBackHandler(enabled = isScrubbing) {
-        cancelScrub()
-    }
-
-    val effectivePosMs = (scrubPreviewMs ?: positionMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
-    val progress = if (durationMs > 0L) (effectivePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val scrubDeltaMs = if (isScrubbing && scrubAnchorMs != null) {
-        effectivePosMs - scrubAnchorMs!!
-    } else {
-        0L
-    }
-    val deltaText = formatSignedDelta(scrubDeltaMs)
-
-    val showHighlight = isFocused || isScrubbing || isPointerDragging
-    val tooltipAlpha by animateFloatAsState(if (showHighlight && canScrub) 1f else 0f)
-    val trackHeight by animateDpAsState(if (showHighlight) 10.dp else 6.dp)
-    val thumbScale by animateFloatAsState(if (showHighlight || (isCompact && canScrub)) 1f else 0f)
-    val thumbSize = when {
-        isScrubbing || isPointerDragging -> 20.dp
-        isFocused -> 16.dp
-        else -> 12.dp
-    }
-    val density = LocalDensity.current
-    val thumbSizePx = with(density) { thumbSize.roundToPx() }
-    val originMarkerWidthPx = with(density) { 3.dp.roundToPx() }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .let { base -> if (focusRequester != null) base.focusRequester(focusRequester) else base }
-            .focusProperties {
-                this.canFocus = canScrub
-                if (downFocusRequester != null) {
-                    down = downFocusRequester
-                }
-            }
-            .onFocusChanged { focusState ->
-                val nowFocused = focusState.isFocused
-                if (isFocused && !nowFocused && scrubPreviewMs != null && !isPointerDragging) {
-                    commitScrub()
-                }
-                isFocused = nowFocused
-                if (nowFocused) {
-                    latestOnInteraction.value()
-                }
-            }
-            .onPreviewKeyEvent { event ->
-                if (!canScrub) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft, Key.MediaRewind -> {
-                        if (event.type == KeyEventType.KeyDown) stepScrub(-1)
-                        true
-                    }
-                    Key.DirectionRight, Key.MediaFastForward -> {
-                        if (event.type == KeyEventType.KeyDown) stepScrub(+1)
-                        true
-                    }
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        if (event.type == KeyEventType.KeyDown) {
-                            if (isScrubbing) {
-                                commitScrub()
-                                true
-                            } else if (onTogglePlayPause != null) {
-                                onTogglePlayPause()
-                                true
-                            } else {
-                                false
-                            }
-                        } else {
-                            isScrubbing || onTogglePlayPause != null
-                        }
-                    }
-                    Key.MediaPlayPause -> {
-                        if (event.type == KeyEventType.KeyDown) {
-                            if (isScrubbing) commitScrub()
-                            onTogglePlayPause?.invoke()
-                        }
-                        onTogglePlayPause != null || isScrubbing
-                    }
-                    Key.Back, Key.Escape -> {
-                        if (isScrubbing) {
-                            if (event.type == KeyEventType.KeyDown) cancelScrub()
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    else -> false
-                }
-            }
-            .focusable(enabled = canScrub),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        // Floating preview tooltip with fixed height so focus never causes vertical layout jumps
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (canScrub) {
-                val pillOffsetX = if (trackWidthPx > 0 && pillWidthPx > 0) {
-                    val centerPx = (trackWidthPx * progress).roundToInt()
-                    (centerPx - pillWidthPx / 2).coerceIn(0, (trackWidthPx - pillWidthPx).coerceAtLeast(0))
-                } else {
-                    0
-                }
-                Row(
-                    modifier = Modifier
-                        .offset { IntOffset(x = pillOffsetX, y = 0) }
-                        .onSizeChanged { pillWidthPx = it.width }
-                        .graphicsLayer { alpha = tooltipAlpha }
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xE6171115))
-                        .border(
-                            width = 1.dp,
-                            color = if (isScrubbing) FreeFlixColors.NetflixRedBright else Color.White.copy(alpha = 0.28f),
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = formatTime(effectivePosMs),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (deltaText.isNotEmpty()) {
-                        Text(
-                            text = deltaText,
-                            color = FreeFlixColors.VelvetGold,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        // Interactive track hit area
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-                .onSizeChanged { trackWidthPx = it.width }
-                .pointerInput(canScrub) {
-                    if (!canScrub) return@pointerInput
-                    detectTapGestures { offset ->
-                        val width = size.width.toFloat().coerceAtLeast(1f)
-                        val frac = (offset.x / width).coerceIn(0f, 1f)
-                        val targetMs = (latestDurationMs.value * frac).toLong().coerceIn(0L, latestDurationMs.value)
-                        resetScrubTracking()
-                        latestOnSeekTo.value(targetMs)
-                        latestOnInteraction.value()
-                    }
-                }
-                .pointerInput(canScrub) {
-                    if (!canScrub) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            val dur = latestDurationMs.value
-                            if (dur <= 0L) return@detectHorizontalDragGestures
-                            isPointerDragging = true
-                            val width = size.width.toFloat().coerceAtLeast(1f)
-                            val frac = (offset.x / width).coerceIn(0f, 1f)
-                            scrubAnchorMs = latestPositionMs.value.coerceIn(0L, dur)
-                            scrubPreviewMs = (dur * frac).toLong().coerceIn(0L, dur)
-                            latestOnInteraction.value()
-                        },
-                        onHorizontalDrag = { change, _ ->
-                            val dur = latestDurationMs.value
-                            if (dur <= 0L) return@detectHorizontalDragGestures
-                            change.consume()
-                            val width = size.width.toFloat().coerceAtLeast(1f)
-                            val frac = (change.position.x / width).coerceIn(0f, 1f)
-                            scrubPreviewMs = (dur * frac).toLong().coerceIn(0L, dur)
-                            latestOnInteraction.value()
-                        },
-                        onDragEnd = {
-                            isPointerDragging = false
-                            commitScrub()
-                        },
-                        onDragCancel = {
-                            isPointerDragging = false
-                            cancelScrub()
-                        }
-                    )
-                },
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(trackHeight)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = if (isFocused) 0.34f else 0.25f))
-                    .let { base ->
-                        if (isFocused) {
-                            base.border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(50))
-                        } else {
-                            base
-                        }
-                    }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .background(
-                            if (isFocused || isScrubbing) FreeFlixColors.NetflixRedBright else FreeFlixColors.NetflixRed
-                        )
-                )
-            }
-
-            if (isScrubbing && scrubAnchorMs != null && durationMs > 0L && trackWidthPx > 0) {
-                val originFraction = (scrubAnchorMs!!.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                val originOffsetX = ((trackWidthPx * originFraction).roundToInt() - originMarkerWidthPx / 2)
-                    .coerceIn(0, (trackWidthPx - originMarkerWidthPx).coerceAtLeast(0))
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(x = originOffsetX, y = 0) }
-                        .width(3.dp)
-                        .height(trackHeight + 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.85f))
-                )
-            }
-
-            if (canScrub && trackWidthPx > 0 && thumbScale > 0.01f) {
-                val thumbOffsetX = ((trackWidthPx * progress).roundToInt() - thumbSizePx / 2)
-                    .coerceIn(0, (trackWidthPx - thumbSizePx).coerceAtLeast(0))
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(x = thumbOffsetX, y = 0) }
-                        .size(thumbSize)
-                        .graphicsLayer {
-                            scaleX = thumbScale
-                            scaleY = thumbScale
-                        }
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(3.dp, FreeFlixColors.NetflixRed, CircleShape)
-                )
-            }
-        }
-
-        // Timestamps & TV hint row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = formatTime(effectivePosMs),
-                color = if (showHighlight) Color.White else FreeFlixColors.TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = if (showHighlight) FontWeight.SemiBold else FontWeight.Normal
-            )
-
-            if (!isCompact && (isFocused || isScrubbing)) {
-                Text(
-                    text = if (isScrubbing) {
-                        "◀ ▶ Maintenir pour accélérer · OK valider · Retour annuler"
-                    } else {
-                        "◀ ▶ Avancer / reculer"
-                    },
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Text(
-                text = formatTime(durationMs),
-                color = FreeFlixColors.TextSecondary,
-                fontSize = 13.sp
-            )
-        }
     }
 }

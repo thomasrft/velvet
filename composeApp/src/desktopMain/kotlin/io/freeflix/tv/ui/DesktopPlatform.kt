@@ -58,11 +58,14 @@ import coil3.compose.AsyncImage
 import io.freeflix.tv.data.api.SkipSegment
 import io.freeflix.tv.data.api.SkipSegmentClient
 import io.freeflix.tv.data.api.SkipSegmentType
+import io.freeflix.tv.data.api.YOUTUBE_ID_REGEX
+import io.freeflix.tv.data.api.suspendRunCatching
+import io.freeflix.tv.data.domain.StreamSelector
+import io.freeflix.tv.data.domain.SubtitleTrackSelector
 import io.freeflix.tv.data.domain.WatchedStateHelper
 import io.freeflix.tv.data.model.EpisodeVideo
 import io.freeflix.tv.data.model.SeriesTrackPreference
 import io.freeflix.tv.data.prefs.PreferredAudioMode
-import io.freeflix.tv.data.prefs.PreferredLanguage
 import io.freeflix.tv.data.prefs.SubtitleStyleConfig
 import io.freeflix.tv.data.prefs.UserSettings
 import io.freeflix.tv.data.repository.ResolvedPlaybackTarget
@@ -113,8 +116,8 @@ actual fun rememberCsvFilePicker(
     return remember {
         {
             scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
+                suspendRunCatching {
+                    val selectedFile = withContext(Dispatchers.Main) {
                         val dialog = FileDialog(
                             null as Frame?,
                             "Importer l'historique Netflix (CSV)",
@@ -123,12 +126,25 @@ actual fun rememberCsvFilePicker(
                             setFilenameFilter { _, name ->
                                 name.endsWith(".csv", ignoreCase = true)
                             }
-                            isVisible = true
                         }
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir == null || file == null) null
-                        else File(dir, file).readText(Charsets.UTF_8)
+                        try {
+                            dialog.isVisible = true
+                            val dir = dialog.directory
+                            val file = dialog.file
+                            if (dir == null || file == null) null else File(dir, file)
+                        } finally {
+                            dialog.dispose()
+                        }
+                    }
+                    if (selectedFile == null) {
+                        null
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            if (selectedFile.length() > 10L * 1024L * 1024L) {
+                                error("Fichier CSV trop volumineux (max 10 Mo).")
+                            }
+                            selectedFile.readText(Charsets.UTF_8)
+                        }
                     }
                 }.onSuccess { content ->
                     if (content != null) {
@@ -172,21 +188,24 @@ actual fun FreeFlixPlayerScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val targetLang = settings.preferredLanguage
-    val preferTargetAudio = settings.preferredAudioMode == PreferredAudioMode.VF ||
-        (target.isOriginalPreferredLanguage && settings.preferredAudioMode != PreferredAudioMode.ORIGINAL_ONLY)
-    val shouldAutoSubTarget = settings.autoSubtitlesFrench &&
-        settings.preferredAudioMode == PreferredAudioMode.VOSTFR &&
-        !preferTargetAudio
+    val audioSubPrefs = SubtitleTrackSelector.resolveAudioSubtitlePrefs(
+        preferredAudioMode = settings.preferredAudioMode,
+        autoSubtitlesEnabled = settings.autoSubtitlesFrench,
+        isOriginalPreferredLanguage = target.isOriginalPreferredLanguage,
+        preferredLanguage = targetLang,
+        seriesTrackPref = seriesTrackPref
+    )
+    val preferTargetAudio = audioSubPrefs.preferTargetAudio
+    val shouldAutoSubTarget = audioSubPrefs.shouldAutoSubPreferred
 
     var activeStreamIndex by remember(target.videoId, session.initialStreamIndex) {
         mutableIntStateOf(session.initialStreamIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0)))
     }
     var selectedSubtitleIdx by remember(target.videoId) {
-        val disabledBySeries = target.type == "series" && seriesTrackPref?.subtitlesDisabled == true
+        val disabledByPref = seriesTrackPref?.subtitlesDisabled == true
         val defaultIdx = when {
-            disabledBySeries -> 0
-            shouldAutoSubTarget -> target.subtitles
-                .indexOfFirst { it.isPreferred || targetLang.matchesCode(it.langCode) }
+            disabledByPref -> 0
+            shouldAutoSubTarget -> target.subtitles.indexOfFirst { it.isPreferred }
                 .let { if (it >= 0) it + 1 else 0 }
             else -> 0
         }
@@ -199,12 +218,14 @@ actual fun FreeFlixPlayerScreen(
     val detectedPlayer = remember { DesktopMediaLauncher.detectPlayer() }
     var activeProcess by remember { mutableStateOf<Process?>(null) }
     var ipcClient by remember { mutableStateOf<MpvIpcClient?>(null) }
+    var activeSocketFile by remember { mutableStateOf<File?>(null) }
+    var activeSubtitleFile by remember { mutableStateOf<File?>(null) }
     var statusMessage by remember { mutableStateOf("Préparation de la lecture…") }
     var isPaused by remember { mutableStateOf(false) }
     var positionMs by remember(target.videoId) { mutableLongStateOf(target.resumeOffsetMs) }
     var durationMs by remember(target.videoId) { mutableLongStateOf(0L) }
     var subtitleOffsetMs by remember(target.videoId) {
-        mutableLongStateOf(if (target.type == "series") seriesTrackPref?.subtitleOffsetMs ?: 0L else 0L)
+        mutableLongStateOf(seriesTrackPref?.subtitleOffsetMs ?: 0L)
     }
     var dismissedSegments by remember(target.videoId) { mutableStateOf<Set<SkipSegment>>(emptySet()) }
     var hasPrefetchedNext by remember(target.videoId) { mutableStateOf(false) }
@@ -224,10 +245,23 @@ actual fun FreeFlixPlayerScreen(
     val hasNextEpisode = nextReleasedEpisode != null
 
     fun stopCurrentProcess() {
-        runCatching { ipcClient?.quit() }
-        runCatching { activeProcess?.destroy() }
-        activeProcess = null
+        val ipc = ipcClient
+        val proc = activeProcess
+        val sockFile = activeSocketFile
+        val subFile = activeSubtitleFile
         ipcClient = null
+        activeProcess = null
+        activeSocketFile = null
+        activeSubtitleFile = null
+        if (ipc == null && proc == null && sockFile == null && subFile == null) return
+        Thread({
+            runCatching { ipc?.quit() }
+            runCatching { proc?.destroy() }
+            runCatching { sockFile?.delete() }
+            runCatching { subFile?.delete() }
+        }, "velvet-mpv-stop").apply {
+            isDaemon = true
+        }.start()
     }
 
     PlatformBackHandler {
@@ -256,24 +290,24 @@ actual fun FreeFlixPlayerScreen(
             DesktopMediaLauncher.downloadSubtitleToTemp(okHttpClient, it)
         }
 
-        val socketPath = if (detectedPlayer.kind.supportsIpc &&
+        val socketFile = if (detectedPlayer.kind.supportsIpc &&
             !System.getProperty("os.name").orEmpty().lowercase().contains("win")
         ) {
             File(System.getProperty("java.io.tmpdir"), "freeflix_mpv_${System.nanoTime()}.sock").apply {
                 deleteOnExit()
-            }.absolutePath
+            }
         } else null
+        val socketPath = socketFile?.absolutePath
+        val subFile = localSubPath?.let(::File)
 
-        val seriesAudioPref = if (target.type == "series") {
-            seriesTrackPref?.audioLanguage?.trim()?.takeIf { it.isNotEmpty() }
-        } else null
+        val seriesAudioPref = seriesTrackPref?.audioLanguage?.trim()?.takeIf { it.isNotEmpty() }
         val preferredAudioArg = when {
             seriesAudioPref != null -> "$seriesAudioPref,${targetLang.mpvLangList},eng"
             preferTargetAudio -> "${targetLang.mpvLangList},eng"
             else -> "eng,en,${targetLang.mpvLangList}"
         }
         val preferredSubArg = when {
-            target.type == "series" && seriesTrackPref?.subtitlesDisabled == true -> null
+            seriesTrackPref?.subtitlesDisabled == true -> null
             shouldAutoSubTarget -> targetLang.mpvLangList
             else -> null
         }
@@ -298,14 +332,26 @@ actual fun FreeFlixPlayerScreen(
             runCatching {
                 ProcessBuilder(cmd)
                     .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .start()
             }.getOrNull()
         }
 
+        if (!isActive) {
+            runCatching { process?.destroy() }
+            runCatching { socketFile?.delete() }
+            runCatching { subFile?.delete() }
+            return@LaunchedEffect
+        }
+
         if (process == null) {
+            runCatching { socketFile?.delete() }
+            runCatching { subFile?.delete() }
             statusMessage = "Impossible de démarrer ${detectedPlayer.kind.displayName}."
         } else {
             activeProcess = process
+            activeSocketFile = socketFile
+            activeSubtitleFile = subFile
             ipcClient = socketPath?.let { MpvIpcClient(it) }
             isPaused = false
             statusMessage = "Lecture en cours dans ${detectedPlayer.kind.displayName}"
@@ -350,6 +396,7 @@ actual fun FreeFlixPlayerScreen(
 
     val shouldRunCountdown = ipcClient != null &&
         nextReleasedEpisode != null &&
+        !isPaused &&
         !autoNextCancelled &&
         activeModal == DesktopPlayerModal.NONE &&
         durationMs > 60_000L &&
@@ -696,8 +743,19 @@ actual fun FreeFlixPlayerScreen(
                 SourcePickerOverlay(
                     options = options,
                     isCompact = false,
+                    useSideDrawer = true,
                     onSelect = { idx ->
                         activeModal = DesktopPlayerModal.NONE
+                        options.getOrNull(idx)?.let { chosen ->
+                            onUpdateSeriesTrackPref(target.itemId) { pref ->
+                                StreamSelector.applyChosenStreamPreference(
+                                    pref,
+                                    target.type,
+                                    chosen,
+                                    targetLang
+                                )
+                            }
+                        }
                         activeStreamIndex = idx
                     },
                     onDismiss = { activeModal = DesktopPlayerModal.NONE }
@@ -721,19 +779,15 @@ actual fun FreeFlixPlayerScreen(
                     supportsLiveDelay = ipcClient != null,
                     onSelectTrack = { idx ->
                         selectedSubtitleIdx = idx
-                        if (target.type == "series") {
-                            onUpdateSeriesTrackPref(target.itemId) {
-                                it.copy(subtitlesDisabled = (idx == 0))
-                            }
+                        onUpdateSeriesTrackPref(target.itemId) {
+                            it.copy(subtitlesDisabled = (idx == 0))
                         }
                         activeModal = DesktopPlayerModal.NONE
                     },
                     onAdjustOffsetMs = { nextMs ->
                         val clamped = nextMs.coerceIn(-30_000L, 30_000L)
                         subtitleOffsetMs = clamped
-                        if (target.type == "series") {
-                            onUpdateSeriesTrackPref(target.itemId) { it.copy(subtitleOffsetMs = clamped) }
-                        }
+                        onUpdateSeriesTrackPref(target.itemId) { it.copy(subtitleOffsetMs = clamped) }
                         scope.launch(Dispatchers.IO) {
                             ipcClient?.setSubtitleDelaySeconds(clamped / 1000.0)
                         }
@@ -777,7 +831,7 @@ actual val supportsInlineTrailerAutoplay: Boolean = false
 
 actual fun openExternalTrailer(youtubeId: String): Boolean {
     val cleanId = youtubeId.trim()
-    if (cleanId.isBlank()) return false
+    if (!YOUTUBE_ID_REGEX.matches(cleanId)) return false
     return runCatching {
         if (Desktop.isDesktopSupported()) {
             Desktop.getDesktop().browse(URI("https://www.youtube.com/watch?v=$cleanId"))

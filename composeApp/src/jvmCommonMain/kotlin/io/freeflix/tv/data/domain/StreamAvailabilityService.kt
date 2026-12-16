@@ -76,7 +76,8 @@ class StreamAvailabilityService(
         rawGroups: List<RawAddonStreams>,
         addons: List<InstalledAddon>
     ) {
-        if (!hasStreamAddons(addons) || rawGroups.isEmpty()) return
+        if (!hasStreamAddons(addons) || rawGroups.none { it.streams.isNotEmpty() }) return
+        cache.ensureLoaded()
         val key = StreamAvailabilityFilter.canonicalAvailabilityKey(type, itemId, imdbId)
         val record = TitleAvailabilityRecord(
             key = key,
@@ -91,8 +92,6 @@ class StreamAvailabilityService(
     suspend fun clearCache() {
         cache.clear()
     }
-
-    fun cachedCount(): Int = cache.entryCount()
 
     fun scanCandidates(
         candidates: List<MetaPreview>,
@@ -131,6 +130,7 @@ class StreamAvailabilityService(
         val totalCount = uniqueCandidates.size
 
         return channelFlow {
+            cache.ensureLoaded()
             val stateMutex = Mutex()
             val matchedKeys = linkedSetOf<String>()
             val rejectedKeys = linkedSetOf<String>()

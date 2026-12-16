@@ -72,13 +72,13 @@ class SkipSegmentClient(
 
         val fetched = withContext(Dispatchers.IO) {
             withTimeoutOrNull(4_000L) {
-                runCatching {
+                suspendRunCatching {
                     val req = Request.Builder()
                         .url(url)
                         .header("Accept", "application/json")
                         .get()
                         .build()
-                    httpClient.newCall(req).execute().use { resp ->
+                    httpClient.executeCancellable(req).use { resp ->
                         when {
                             resp.code == 404 -> emptyList<SkipSegment>() to true
                             !resp.isSuccessful -> null

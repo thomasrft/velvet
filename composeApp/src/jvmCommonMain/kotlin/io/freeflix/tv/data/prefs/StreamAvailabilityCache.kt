@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 private data class AvailabilityCacheEnvelope(
@@ -25,12 +26,24 @@ class StreamAvailabilityCache(
 ) {
     private val writeMutex = Mutex()
     private val entries = ConcurrentHashMap<String, TitleAvailabilityRecord>()
+    private val writeGen = AtomicLong(0L)
+    private var flushedGen: Long = 0L
 
     @Volatile
-    private var dirty: Boolean = false
+    private var loaded: Boolean = (cacheFile == null)
 
-    init {
-        loadFromDisk()
+    suspend fun ensureLoaded() {
+        if (loaded) return
+        writeMutex.withLock {
+            if (loaded) return
+            val source = cacheFile?.takeIf { it.exists() }
+            if (source != null) {
+                withContext(Dispatchers.IO) {
+                    loadFromDisk(source)
+                }
+            }
+            loaded = true
+        }
     }
 
     fun getFresh(
@@ -47,7 +60,7 @@ class StreamAvailabilityCache(
 
     fun put(record: TitleAvailabilityRecord) {
         entries[record.key] = record
-        dirty = true
+        writeGen.incrementAndGet()
     }
 
     fun entryCount(): Int = entries.size
@@ -55,14 +68,17 @@ class StreamAvailabilityCache(
     suspend fun flush() {
         val targetFile = cacheFile ?: return
         writeMutex.withLock {
-            if (!dirty) return
+            val targetGen = writeGen.get()
+            if (targetGen == flushedGen) return
             val snapshot = entries.values
                 .sortedByDescending { it.checkedAtMs }
                 .take(maxEntries)
                 .associateBy { it.key }
-            dirty = false
+            if (entries.size > maxEntries) {
+                entries.keys.retainAll(snapshot.keys)
+            }
 
-            withContext(Dispatchers.IO) {
+            val succeeded = withContext(Dispatchers.IO) {
                 runCatching {
                     targetFile.parentFile?.mkdirs()
                     val payload = StremioJson.instance.encodeToString(
@@ -74,7 +90,10 @@ class StreamAvailabilityCache(
                         targetFile.writeText(payload)
                         tmpFile.delete()
                     }
-                }
+                }.isSuccess
+            }
+            if (succeeded) {
+                flushedGen = targetGen
             }
         }
     }
@@ -82,7 +101,8 @@ class StreamAvailabilityCache(
     suspend fun clear() {
         writeMutex.withLock {
             entries.clear()
-            dirty = false
+            flushedGen = writeGen.get()
+            loaded = true
             val targetFile = cacheFile
             if (targetFile != null) {
                 withContext(Dispatchers.IO) {
@@ -92,12 +112,11 @@ class StreamAvailabilityCache(
         }
     }
 
-    private fun loadFromDisk() {
-        val source = cacheFile?.takeIf { it.exists() } ?: return
+    private fun loadFromDisk(source: File) {
         runCatching {
             val envelope = StremioJson.instance.decodeFromString<AvailabilityCacheEnvelope>(source.readText())
             if (envelope.version == 1) {
-                entries.putAll(envelope.entries)
+                entries.putAll(envelope.entries.filterKeys { !entries.containsKey(it) })
             }
         }
     }

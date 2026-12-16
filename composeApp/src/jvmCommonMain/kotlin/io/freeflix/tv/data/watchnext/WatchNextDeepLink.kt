@@ -1,5 +1,6 @@
 package io.freeflix.tv.data.watchnext
 
+import io.freeflix.tv.data.api.isHttpOrHttpsUrl
 import io.freeflix.tv.data.model.DefaultProfiles
 import java.net.URI
 import java.net.URLDecoder
@@ -56,8 +57,8 @@ object WatchNextDeepLink {
         val season = params["season"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         val episode = params["episode"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         val resumeOffsetMs = params["resumeMs"]?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-        val posterUrl = params["poster"]?.trim()?.takeIf { it.isNotEmpty() }
-        val backdropUrl = params["backdrop"]?.trim()?.takeIf { it.isNotEmpty() }
+        val posterUrl = params["poster"]?.trim()?.takeIf { isHttpOrHttpsUrl(it) }
+        val backdropUrl = params["backdrop"]?.trim()?.takeIf { isHttpOrHttpsUrl(it) }
 
         return WatchNextLaunchRequest(
             profileId = profileId,
